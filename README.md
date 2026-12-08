@@ -66,17 +66,17 @@ TeamFlow is a role-based project and task management app built with React, TypeS
 6. Start the frontend:
 
    ```sh
-   npm --prefix frontend run dev
+   npm run dev
    ```
 
 ## Available scripts
 
-Run these commands from the project root:
+Run these commands from the project root; they forward to `frontend/`:
 
-- `npm --prefix frontend run dev` — start the Vite development server
-- `npm --prefix frontend run build` — type-check and create a production build
-- `npm --prefix frontend run lint` — run Oxlint
-- `npm --prefix frontend run preview` — preview the production build
+- `npm run dev` — start the Vite development server
+- `npm run build` — type-check and create a production build
+- `npm run lint` — run Oxlint
+- `npm run preview` — preview the production build
 
 ## Access model
 
