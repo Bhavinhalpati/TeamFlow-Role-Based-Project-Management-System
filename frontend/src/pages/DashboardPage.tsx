@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Activity, ArrowRight, BriefcaseBusiness, CheckCircle2, Clock3, ListTodo, Plus, Users } from 'lucide-react'
+import { ArrowRight, Clock3, Plus } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Button, EmptyState, ErrorBanner, Loading, StatusPill } from '../components/ui'
 import { useAuth } from '../contexts/useAuth'
 import { supabase } from '../lib/supabase'
 import type { Profile, Project, Task } from '../types'
 
-function StatCard({ title, value, note, icon: Icon, tone }: { title: string; value: number; note: string; icon: typeof Users; tone: string }) {
-  return <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-card sm:p-6">
-    <div className="flex items-start justify-between"><div><p className="text-sm font-medium text-muted">{title}</p><p className="mt-3 text-3xl font-bold tracking-tight text-ink">{value}</p></div><div className={`grid h-11 w-11 place-items-center rounded-xl ${tone}`}><Icon size={20} /></div></div>
-    <p className="mt-3 text-xs text-muted">{note}</p>
+function StatCard({ title, value, note }: { title: string; value: number; note: string }) {
+  return <div className="min-w-0 bg-white px-4 py-4 sm:px-5">
+    <p className="text-xs font-semibold text-muted">{title}</p>
+    <p className="mt-1.5 text-2xl font-bold tabular-nums text-ink">{value}</p>
+    <p className="mt-1 text-xs text-slate-500">{note}</p>
   </div>
 }
 
@@ -62,39 +63,39 @@ export function DashboardPage() {
   const greeting = profile?.role === 'admin' ? 'Here’s what’s happening across your workspace.' : profile?.role === 'manager' ? 'Keep your projects moving forward.' : 'Here’s what’s on your plate today.'
   return <div className="space-y-8">
     <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-      <div><p className="text-sm font-semibold capitalize text-brand">{profile?.custom_role?.name ?? profile?.role} workspace</p><h1 className="mt-1 text-3xl font-bold tracking-tight text-ink">Good morning, {profile?.full_name?.split(' ')[0] ?? 'there'} <span aria-hidden="true">✦</span></h1><p className="mt-2 text-sm text-muted">{greeting}</p></div>
+      <div><h1 className="text-[1.65rem] leading-8 font-semibold tracking-tight text-ink">Good morning, {profile?.full_name?.split(' ')[0] ?? 'there'}</h1><p className="mt-2 text-sm text-muted">{greeting}</p></div>
       {profile?.role === 'admin' && <Link to="/projects"><Button><Plus size={17} /> New project</Button></Link>}
     </div>
     {error && <ErrorBanner message={`Some workspace data could not be loaded: ${error}`} />}
-    <div className={`grid gap-4 sm:grid-cols-2 ${profile?.role === 'developer' ? 'xl:grid-cols-4' : 'xl:grid-cols-3'}`}>
+    <div className={`grid gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:grid-cols-2 ${profile?.role === 'developer' ? 'xl:grid-cols-4' : 'xl:grid-cols-3'}`}>
       {profile?.role === 'admin' && <>
-        <StatCard title="Total users" value={users.length} note="Registered workspace members" icon={Users} tone="bg-violet-50 text-violet-600" />
-        <StatCard title="Total projects" value={projects.length} note="Across all teams" icon={BriefcaseBusiness} tone="bg-indigo-50 text-indigo-600" />
-        <StatCard title="Active projects" value={projects.filter((project) => project.status === 'active').length} note="Currently in progress" icon={Activity} tone="bg-emerald-50 text-emerald-600" />
-        <StatCard title="Completed projects" value={projects.filter((project) => project.status === 'completed').length} note="Successfully delivered" icon={CheckCircle2} tone="bg-sky-50 text-sky-600" />
-        <StatCard title="Total tasks" value={currentTasks.length} note={`${completed} completed`} icon={ListTodo} tone="bg-amber-50 text-amber-600" />
-        <StatCard title="Pending tasks" value={pending} note={`${inProgress} currently in progress`} icon={Clock3} tone="bg-orange-50 text-orange-600" />
+        <StatCard title="Total users" value={users.length} note="Registered workspace members" />
+        <StatCard title="Total projects" value={projects.length} note="Across all teams" />
+        <StatCard title="Active projects" value={projects.filter((project) => project.status === 'active').length} note="Currently in progress" />
+        <StatCard title="Completed projects" value={projects.filter((project) => project.status === 'completed').length} note="Successfully delivered" />
+        <StatCard title="Total tasks" value={currentTasks.length} note={`${completed} completed`} />
+        <StatCard title="Pending tasks" value={pending} note={`${inProgress} currently in progress`} />
       </>}
       {profile?.role === 'manager' && <>
-        <StatCard title="My projects" value={myProjects.length} note="Projects you manage" icon={BriefcaseBusiness} tone="bg-indigo-50 text-indigo-600" />
-        <StatCard title="Assigned developers" value={assignedDevelopers} note="Developers on your project teams" icon={Users} tone="bg-violet-50 text-violet-600" />
-        <StatCard title="Total tasks" value={currentTasks.length} note="Across your projects" icon={ListTodo} tone="bg-violet-50 text-violet-600" />
-        <StatCard title="Pending" value={pending} note="Tasks not yet started" icon={Clock3} tone="bg-slate-100 text-slate-600" />
-        <StatCard title="In progress" value={inProgress} note={`${pending} tasks not started`} icon={Activity} tone="bg-amber-50 text-amber-600" />
-        <StatCard title="Completed" value={completed} note="Tasks finished by your team" icon={CheckCircle2} tone="bg-emerald-50 text-emerald-600" />
+        <StatCard title="My projects" value={myProjects.length} note="Projects you manage" />
+        <StatCard title="Assigned developers" value={assignedDevelopers} note="Developers on your project teams" />
+        <StatCard title="Total tasks" value={currentTasks.length} note="Across your projects" />
+        <StatCard title="Pending" value={pending} note="Tasks not yet started" />
+        <StatCard title="In progress" value={inProgress} note={`${pending} tasks not started`} />
+        <StatCard title="Completed" value={completed} note="Tasks finished by your team" />
       </>}
       {profile?.role === 'developer' && <>
-        <StatCard title={profile?.custom_role_id ? 'My role tasks' : 'Assigned to me'} value={currentTasks.length} note="Tasks across your projects" icon={ListTodo} tone="bg-indigo-50 text-indigo-600" />
-        <StatCard title="To do" value={pending} note="Ready when you are" icon={Clock3} tone="bg-violet-50 text-violet-600" />
-        <StatCard title="In progress" value={inProgress} note="Keep up the momentum" icon={Activity} tone="bg-amber-50 text-amber-600" />
-        <StatCard title="Completed" value={completed} note="Tasks you’ve wrapped up" icon={CheckCircle2} tone="bg-emerald-50 text-emerald-600" />
-        <StatCard title="Upcoming deadlines" value={upcomingTasks.length} note="Tasks due in the future" icon={Clock3} tone="bg-rose-50 text-rose-600" />
+        <StatCard title={profile?.custom_role_id ? 'My role tasks' : 'Assigned to me'} value={currentTasks.length} note="Tasks across your projects" />
+        <StatCard title="To do" value={pending} note="Ready when you are" />
+        <StatCard title="In progress" value={inProgress} note="Keep up the momentum" />
+        <StatCard title="Completed" value={completed} note="Tasks you’ve wrapped up" />
+        <StatCard title="Upcoming deadlines" value={upcomingTasks.length} note="Tasks due in the future" />
       </>}
     </div>
     <div className="grid gap-6 xl:grid-cols-[1.25fr_.75fr]">
-      <section className="rounded-2xl border border-slate-100 bg-white p-5 shadow-card sm:p-6">
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="mb-5 flex items-center justify-between"><div><h2 className="font-bold text-ink">{profile?.role === 'developer' ? 'Recent task updates' : 'Project progress'}</h2><p className="mt-1 text-xs text-muted">{profile?.role === 'developer' ? 'Your latest assigned work' : 'A snapshot of your active projects'}</p></div><Link to={profile?.role === 'developer' ? '/tasks' : '/projects'} className="flex items-center gap-1 text-xs font-semibold text-brand hover:underline">View all <ArrowRight size={14} /></Link></div>
-        {profile?.role === 'developer' ? <div className="space-y-3">{currentTasks.slice(0, 5).map((task) => <Link key={task.id} to="/tasks" className="flex items-center justify-between gap-4 rounded-xl border border-slate-100 p-3 hover:bg-slate-50"><div className="min-w-0"><p className="truncate text-sm font-semibold text-ink">{task.title}</p><p className="mt-1 truncate text-xs text-muted">{task.project?.project_name ?? 'Project'}{task.due_date ? ` · Due ${new Date(`${task.due_date}T00:00:00`).toLocaleDateString()}` : ''}</p></div><StatusPill status={task.status} /></Link>)}{currentTasks.length === 0 && <EmptyState title="No tasks assigned yet" description="When a task is assigned to you, it will show up here." />}</div> :
+        {profile?.role === 'developer' ? <div className="space-y-3">{currentTasks.slice(0, 5).map((task) => <Link key={task.id} to="/tasks" className="flex items-center justify-between gap-4 rounded-xl border border-slate-200 p-3 hover:bg-slate-50"><div className="min-w-0"><p className="truncate text-sm font-semibold text-ink">{task.title}</p><p className="mt-1 truncate text-xs text-muted">{task.project?.project_name ?? 'Project'}{task.due_date ? ` · Due ${new Date(`${task.due_date}T00:00:00`).toLocaleDateString()}` : ''}</p></div><StatusPill status={task.status} /></Link>)}{currentTasks.length === 0 && <EmptyState title="No tasks assigned yet" description="When a task is assigned to you, it will show up here." />}</div> :
           <div className="space-y-5">{myProjects.slice(0, 5).map((project) => {
             const projectTasks = tasks.filter((task) => task.project_id === project.id)
             const done = projectTasks.filter((task) => task.status === 'completed').length
@@ -102,9 +103,9 @@ export function DashboardPage() {
             return <div key={project.id}><div className="mb-2 flex items-center justify-between gap-4"><div className="min-w-0"><Link to="/projects" className="truncate text-sm font-semibold text-ink hover:text-brand">{project.project_name}</Link><p className="mt-0.5 text-xs text-muted">{done} of {projectTasks.length} tasks completed</p></div><StatusPill status={project.status} /></div><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-brand transition-all" style={{ width: `${percent}%` }} /></div></div>
           })}{myProjects.length === 0 && <EmptyState title="No projects yet" description="Your projects will appear here as soon as they're set up." />}</div>}
       </section>
-      <section className="rounded-2xl border border-slate-100 bg-white p-5 shadow-card sm:p-6">
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="mb-5"><h2 className="font-bold text-ink">{profile?.role === 'admin' ? 'Recent activity' : 'Upcoming deadlines'}</h2><p className="mt-1 text-xs text-muted">{profile?.role === 'admin' ? 'Latest task updates across the workspace' : 'The next due dates on your list'}</p></div>
-        {profile?.role === 'admin' ? currentTasks.slice(0, 5).map((task) => <div key={task.id} className="flex items-center justify-between gap-3 border-b border-slate-100 py-3 last:border-0"><div className="min-w-0"><p className="truncate text-sm font-semibold text-ink">{task.title}</p><p className="mt-1 truncate text-xs text-muted">{task.assignee?.full_name ?? 'Unassigned'} · {task.project?.project_name ?? 'Project'}</p></div><StatusPill status={task.status} /></div>) :
+        {profile?.role === 'admin' ? currentTasks.slice(0, 5).map((task) => <div key={task.id} className="flex items-center justify-between gap-3 border-b border-slate-200 py-3 last:border-0"><div className="min-w-0"><p className="truncate text-sm font-semibold text-ink">{task.title}</p><p className="mt-1 truncate text-xs text-muted">{task.assignee?.full_name ?? 'Unassigned'} · {task.project?.project_name ?? 'Project'}</p></div><StatusPill status={task.status} /></div>) :
           upcoming.length ? <div className="space-y-3">{upcoming.map((task) => <div key={task.id} className="flex gap-3 rounded-xl bg-slate-50 p-3.5"><div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-brand shadow-sm"><Clock3 size={18} /></div><div className="min-w-0"><p className="truncate text-sm font-semibold text-ink">{task.title}</p><p className="mt-1 text-xs text-muted">{task.project?.project_name ?? 'Project'}</p><p className="mt-1 text-xs font-semibold text-rose-600">{new Date(`${task.due_date}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</p></div></div>)}</div> : <EmptyState title="All caught up" description="There are no upcoming task deadlines right now." />}
       </section>
     </div>

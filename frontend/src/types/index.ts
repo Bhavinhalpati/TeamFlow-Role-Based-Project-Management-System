@@ -1,4 +1,5 @@
 export type Role = 'admin' | 'manager' | 'developer'
+export type BuiltInRole = Exclude<Role, 'admin'>
 export type ProjectStatus = 'planning' | 'active' | 'completed' | 'on_hold'
 export type TaskStatus = 'todo' | 'in_progress' | 'review' | 'completed'
 export type Priority = 'low' | 'medium' | 'high' | 'urgent'
@@ -27,6 +28,12 @@ export interface CustomRole {
   updated_at: string
 }
 
+export interface BuiltInRolePermissions {
+  role: BuiltInRole
+  permissions: CustomPermission[]
+  updated_at: string
+}
+
 export interface Profile {
   id: string
   full_name: string
@@ -34,6 +41,7 @@ export interface Profile {
   role: Role
   custom_role_id: string | null
   custom_role?: Pick<CustomRole, 'id' | 'name' | 'description' | 'permissions'>
+  role_permissions?: CustomPermission[]
   avatar_url: string | null
   created_at: string
 }

@@ -19,7 +19,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .eq('id', userId)
       .maybeSingle()
     if (error) throw error
-    if (requestId === profileRequest.current) setProfile(data as Profile | null)
+    if (!data) {
+      if (requestId === profileRequest.current) setProfile(null)
+      return
+    }
+    const rolePermissions = data.role === 'admin'
+      ? null
+      : await supabase.from('built_in_role_permissions').select('permissions').eq('role', data.role).maybeSingle()
+    if (rolePermissions?.error && !['42P01', 'PGRST205'].includes(rolePermissions.error.code ?? '')) throw rolePermissions.error
+    if (requestId === profileRequest.current) {
+      setProfile({ ...data, role_permissions: rolePermissions?.data?.permissions } as Profile)
+    }
   }, [])
 
   const refreshProfile = useCallback(async () => {

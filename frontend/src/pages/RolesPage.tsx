@@ -4,7 +4,7 @@ import { Button, EmptyState, ErrorBanner, Field, inputClass, Loading, Modal } fr
 import { useAuth } from '../contexts/useAuth'
 import { customPermissionGroups } from '../lib/permissions'
 import { supabase } from '../lib/supabase'
-import type { CustomPermission, CustomRole } from '../types'
+import type { BuiltInRole, BuiltInRolePermissions, CustomPermission, CustomRole } from '../types'
 
 const emptyRole = { name: '', description: '', permissions: [] as CustomPermission[] }
 
@@ -21,23 +21,33 @@ function validatePermissions(permissions: CustomPermission[]) {
 }
 
 const permissionLabels = new Map<CustomPermission, string>(customPermissionGroups.flatMap((group) => group.permissions.map((permission): [CustomPermission, string] => [permission.id, permission.label])))
+const builtInRoleInfo: Record<BuiltInRole, { name: string; description: string }> = {
+  manager: { name: 'Project manager', description: 'Built-in role for managing assigned projects and coordinating team delivery.' },
+  developer: { name: 'Developer', description: 'Built-in role for completing assigned work and collaborating with the project team.' },
+}
 
 export function RolesPage() {
   const { profile } = useAuth()
   const [roles, setRoles] = useState<CustomRole[]>([])
+  const [builtInRoles, setBuiltInRoles] = useState<BuiltInRolePermissions[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState<string | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<CustomRole | null>(null)
+  const [editingBuiltIn, setEditingBuiltIn] = useState<BuiltInRole | null>(null)
   const [form, setForm] = useState(emptyRole)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
   const load = async () => {
-    const { data, error: loadError } = await supabase.from('custom_roles').select('*').order('name')
-    if (loadError) setError(loadError.message)
-    setRoles((data ?? []) as CustomRole[])
+    const [customResult, builtInResult] = await Promise.all([
+      supabase.from('custom_roles').select('*').order('name'),
+      supabase.from('built_in_role_permissions').select('role, permissions, updated_at').order('role'),
+    ])
+    if (customResult.error || builtInResult.error) setError(customResult.error?.message ?? builtInResult.error?.message ?? 'Unable to load roles.')
+    setRoles((customResult.data ?? []) as CustomRole[])
+    setBuiltInRoles((builtInResult.data ?? []) as BuiltInRolePermissions[])
     setLoading(false)
   }
 
@@ -46,13 +56,22 @@ export function RolesPage() {
   const permissionError = useMemo(() => validatePermissions(form.permissions), [form.permissions])
   const openNew = () => {
     setEditing(null)
+    setEditingBuiltIn(null)
     setForm(emptyRole)
     setError('')
     setModalOpen(true)
   }
   const openEdit = (role: CustomRole) => {
     setEditing(role)
+    setEditingBuiltIn(null)
     setForm({ name: role.name, description: role.description, permissions: [...role.permissions] })
+    setError('')
+    setModalOpen(true)
+  }
+  const openEditBuiltIn = (role: BuiltInRolePermissions) => {
+    setEditing(null)
+    setEditingBuiltIn(role.role)
+    setForm({ name: builtInRoleInfo[role.role].name, description: builtInRoleInfo[role.role].description, permissions: [...role.permissions] })
     setError('')
     setModalOpen(true)
   }
@@ -66,7 +85,7 @@ export function RolesPage() {
   }
   const save = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (['admin', 'administrator', 'manager', 'project manager', 'developer'].includes(form.name.trim().toLowerCase())) {
+    if (!editingBuiltIn && ['admin', 'administrator', 'manager', 'project manager', 'developer'].includes(form.name.trim().toLowerCase())) {
       setError('Choose a name that does not conflict with a built-in role.')
       return
     }
@@ -74,13 +93,15 @@ export function RolesPage() {
     setSaving(true); setError(''); setNotice('')
     try {
       const values = { name: form.name.trim(), description: form.description.trim(), permissions: form.permissions }
-      const result = editing
-        ? await supabase.from('custom_roles').update(values).eq('id', editing.id)
-        : await supabase.from('custom_roles').insert({ ...values, created_by: profile?.id })
+      const result = editingBuiltIn
+        ? await supabase.from('built_in_role_permissions').update({ permissions: form.permissions }).eq('role', editingBuiltIn)
+        : editing
+          ? await supabase.from('custom_roles').update(values).eq('id', editing.id)
+          : await supabase.from('custom_roles').insert({ ...values, created_by: profile?.id })
       if (result.error) setError(result.error.message)
       else {
         setModalOpen(false)
-        setNotice(editing ? 'Role updated.' : 'Role created.')
+        setNotice(editingBuiltIn ? `${builtInRoleInfo[editingBuiltIn].name} permissions updated.` : editing ? 'Role updated.' : 'Role created.')
         await load()
       }
     } catch (saveError) {
@@ -107,20 +128,31 @@ export function RolesPage() {
   return <div className="space-y-7">
     <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
       <div>
-        <p className="text-sm font-semibold text-brand">Workspace administration</p>
-        <h1 className="mt-1 text-3xl font-bold tracking-tight text-ink">Roles &amp; permissions</h1>
+        <h1 className="text-[1.65rem] leading-8 font-semibold tracking-tight text-ink">Roles &amp; permissions</h1>
         <p className="mt-2 text-sm text-muted">Create custom responsibilities for project teams. Admin access stays reserved for administrators.</p>
       </div>
       <Button onClick={openNew}><Plus size={17} /> Create role</Button>
     </div>
     {error && <ErrorBanner message={error} />}
     {notice && <div role="status" className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{notice}</div>}
-    {!roles.length ? <EmptyState title="No custom roles yet" description="Create a role such as Designer or QA Tester, then assign it to team members." action={<Button onClick={openNew}><Plus size={16} /> Create a role</Button>} /> :
+    {!roles.length && !builtInRoles.length ? <EmptyState title="No roles found" description="Create a custom role or check that the role-permission migration has been applied." action={<Button onClick={openNew}><Plus size={16} /> Create a role</Button>} /> :
       <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-        {roles.map((role) => <article key={role.id} className="rounded-2xl border border-slate-100 bg-white p-5 shadow-card">
+        {builtInRoles.map((role) => <article key={role.role} className="rounded-2xl border border-slate-200 bg-white p-5">
           <div className="flex items-start justify-between gap-4">
             <div className="flex min-w-0 items-start gap-3">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-violet-50 text-violet-600"><ShieldCheck size={19} /></span>
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-blue-50 text-blue-700"><ShieldCheck size={19} /></span>
+              <div className="min-w-0"><h2 className="font-bold text-ink">{builtInRoleInfo[role.role].name}</h2><p className="mt-1 text-sm text-muted">{builtInRoleInfo[role.role].description}</p><p className="mt-2 text-xs font-semibold uppercase tracking-wide text-blue-700">Built-in role</p></div>
+            </div>
+            <button aria-label={`Edit ${builtInRoleInfo[role.role].name} permissions`} onClick={() => openEditBuiltIn(role)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-brand"><Pencil size={15} /></button>
+          </div>
+          <div className="mt-5 flex flex-wrap gap-2">
+            {role.permissions.length ? role.permissions.map((permission) => <span key={permission} className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">{permissionLabels.get(permission) ?? permission}</span>) : <span className="text-xs text-muted">No permissions configured</span>}
+          </div>
+        </article>)}
+        {roles.map((role) => <article key={role.id} className="rounded-2xl border border-slate-200 bg-white p-5">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-sky-50 text-sky-600"><ShieldCheck size={19} /></span>
               <div className="min-w-0"><h2 className="font-bold text-ink">{role.name}</h2><p className="mt-1 text-sm text-muted">{role.description || 'No responsibility description provided.'}</p></div>
             </div>
             <div className="flex shrink-0 gap-1">
@@ -133,14 +165,14 @@ export function RolesPage() {
           </div>
         </article>)}
       </div>}
-    {modalOpen && <Modal title={editing ? 'Edit custom role' : 'Create custom role'} onClose={() => setModalOpen(false)} size="max-w-2xl">
+    {modalOpen && <Modal title={editingBuiltIn ? `Edit ${builtInRoleInfo[editingBuiltIn].name} permissions` : editing ? 'Edit custom role' : 'Create custom role'} onClose={() => setModalOpen(false)} size="max-w-2xl">
       <form className="space-y-5" onSubmit={save}>
         {error && <ErrorBanner message={error} />}
-        <Field label="Role name"><input required minLength={2} maxLength={50} className={inputClass} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. QA Tester" /></Field>
-        <Field label="Responsibilities"><textarea maxLength={500} rows={3} className={inputClass} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Describe what this role is responsible for…" /></Field>
+        <Field label="Role name"><input required minLength={2} maxLength={50} readOnly={Boolean(editingBuiltIn)} className={inputClass} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. QA Tester" /></Field>
+        <Field label="Responsibilities"><textarea readOnly={Boolean(editingBuiltIn)} maxLength={500} rows={3} className={inputClass} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Describe what this role is responsible for…" /></Field>
         <div className="space-y-4">
           <h3 className="text-sm font-bold text-ink">Permissions</h3>
-          {customPermissionGroups.map((group) => <fieldset key={group.label} className="rounded-xl border border-slate-100 p-4">
+          {customPermissionGroups.map((group) => <fieldset key={group.label} className="rounded-xl border border-slate-200 p-4">
             <legend className="px-1 text-sm font-semibold text-slate-700">{group.label}</legend>
             <div className="grid gap-3 sm:grid-cols-2">
               {group.permissions.map((permission) => <label key={permission.id} className="flex items-start gap-2.5 text-sm text-slate-600">
@@ -154,7 +186,7 @@ export function RolesPage() {
         </div>
         <div className="flex justify-end gap-3">
           <Button type="button" variant="secondary" onClick={() => setModalOpen(false)}>Cancel</Button>
-          <Button disabled={saving || Boolean(permissionError)}>{saving ? 'Saving…' : editing ? 'Save changes' : 'Create role'}</Button>
+          <Button disabled={saving || Boolean(permissionError)}>{saving ? 'Saving…' : editingBuiltIn || editing ? 'Save changes' : 'Create role'}</Button>
         </div>
       </form>
     </Modal>}

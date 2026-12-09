@@ -21,8 +21,8 @@ export function ProfilePage() {
     setBusy(false)
   }
   return <div className="mx-auto max-w-2xl space-y-7">
-    <div><p className="text-sm font-semibold text-brand">Your account</p><h1 className="mt-1 text-3xl font-bold tracking-tight text-ink">Profile settings</h1><p className="mt-2 text-sm text-muted">Manage your personal information.</p></div>
-    <form onSubmit={submit} className="space-y-5 rounded-2xl border border-slate-100 bg-white p-6 shadow-card sm:p-8">
+    <div><h1 className="text-[1.65rem] leading-8 font-semibold tracking-tight text-ink">Profile settings</h1><p className="mt-2 text-sm text-muted">Manage your personal information.</p></div>
+    <form onSubmit={submit} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
       {error && <ErrorBanner message={error} />}{saved && <div role="status" className="flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-700"><CheckCircle2 size={17} /> Profile updated.</div>}
       <Field label="Full name"><input required maxLength={100} className={inputClass} value={fullName} onChange={(e) => setFullName(e.target.value)} /></Field>
       <Field label="Email"><input disabled className={`${inputClass} bg-slate-50`} value={profile?.email ?? ''} /></Field>

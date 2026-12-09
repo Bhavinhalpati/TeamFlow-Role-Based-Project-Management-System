@@ -62,7 +62,7 @@ export function hasPermission(profile: Profile | null | undefined, permission: C
   if (!profile) return false
   if (profile.role === 'admin') return true
   if (profile.custom_role_id) return profile.custom_role?.permissions.includes(permission) ?? false
-  return builtInPermissions[profile.role].includes(permission)
+  return (profile.role_permissions ?? builtInPermissions[profile.role]).includes(permission)
 }
 
 export function getRoleName(profile: Profile | null | undefined) {
