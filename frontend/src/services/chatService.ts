@@ -13,6 +13,11 @@ export type ChatConversation = {
   last_message_preview: string | null
   unread_count: number
 }
+export type DeletableChatConversation = {
+  conversation_id: string
+  conversation_name: string
+  created_by: string
+}
 export type ChatMember = { user_id: string; full_name: string; role: string }
 export type ChatCandidate = ChatMember
 export type ChatProject = { id: string; project_name: string }
@@ -33,15 +38,18 @@ export type ChatMessage = {
 type ChatMessageRecord = Omit<ChatMessage, 'attachments' | 'reactions' | 'sender'> & { sender: { full_name: string }[] | null }
 
 export async function loadChatWorkspace() {
-  const [conversationResult, projectResult] = await Promise.all([
+  const [conversationResult, projectResult, deletableConversationResult] = await Promise.all([
     supabase.rpc('get_chat_conversations'),
     supabase.from('projects').select('id, project_name').order('project_name'),
+    supabase.rpc('get_deletable_project_conversations'),
   ])
   if (conversationResult.error) throw conversationResult.error
   if (projectResult.error) throw projectResult.error
+  if (deletableConversationResult.error) throw deletableConversationResult.error
   return {
     conversations: (conversationResult.data ?? []) as ChatConversation[],
     projects: (projectResult.data ?? []) as ChatProject[],
+    deletableConversations: (deletableConversationResult.data ?? []) as DeletableChatConversation[],
   }
 }
 
@@ -136,6 +144,31 @@ export async function changeProjectChatMember(conversationId: string, userId: st
     target_conversation: conversationId,
     target_user: userId,
     should_add: shouldAdd,
+  })
+  if (error) throw error
+}
+
+export async function getProjectConversationAttachmentPaths(conversationId: string) {
+  const { data, error } = await supabase.rpc('get_project_conversation_attachment_paths', {
+    target_conversation: conversationId,
+  })
+  if (error) throw error
+  if (!Array.isArray(data) || !data.every((path: unknown) => typeof path === 'string')) {
+    throw new Error('Unable to load group conversation attachments for deletion.')
+  }
+  return data as string[]
+}
+
+export async function deleteProjectConversation(conversationId: string) {
+  const { error } = await supabase.rpc('delete_project_conversation', {
+    target_conversation: conversationId,
+  })
+  if (error) throw error
+}
+
+export async function hideDirectConversationForSelf(conversationId: string) {
+  const { error } = await supabase.rpc('hide_direct_conversation_for_self', {
+    target_conversation: conversationId,
   })
   if (error) throw error
 }

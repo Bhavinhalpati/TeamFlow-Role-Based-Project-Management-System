@@ -41,6 +41,8 @@ TeamFlow is a role-based project and task management app built with React, TypeS
    - `20261208020000_productivity_modules.sql`
    - `20261208030000_ai_assistant.sql`
    - `20261208040000_team_chat.sql`
+   - `20261209010000_manage_builtin_role_permissions.sql`
+   - `20261209020000_delete_project_chat.sql`
 
    To use the Supabase CLI, initialize and link it from `backend/` if needed, then run `supabase db push` there.
 
@@ -98,6 +100,7 @@ Run these commands from the project root; they forward to `frontend/`:
 - `npm run dev` — start the Vite development server
 - `npm run build` — type-check and create a production build
 - `npm run lint` — run Oxlint
+- `npm test` — run permission and AI-context-scope unit tests
 - `npm run preview` — preview the production build
 
 ## Access model

@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase'
+import type { ScopedAiContextPayload } from '../lib/aiGuardrails'
 
 export type AssistantMode = 'chat' | 'task_assist' | 'risk' | 'report'
 export type AssistantConversation = { id: string; title: string; updated_at: string }
@@ -36,9 +37,37 @@ export async function listAssistantMessages(conversationId: string) {
   return ((data ?? []) as AssistantMessage[]).reverse()
 }
 
-export async function askAssistant(message: string, conversationId: string | null, mode: AssistantMode) {
+export async function askAssistant(
+  message: string,
+  conversationId: string | null,
+  mode: AssistantMode,
+  scopedPayload?: ScopedAiContextPayload,
+) {
+  const compactScopedContext = scopedPayload
+    ? {
+        roleScope: scopedPayload.roleScope,
+        roleLabel: scopedPayload.roleLabel,
+        projects: scopedPayload.projects.slice(0, 20),
+        tasks: scopedPayload.tasks.slice(0, 35),
+        teamWorkload: scopedPayload.teamWorkload?.slice(0, 15) ?? null,
+        rolePermissionsSummary: scopedPayload.rolePermissionsSummary,
+        strippedCategories: scopedPayload.strippedCategories,
+      }
+    : undefined
+
   const { data, error } = await supabase.functions.invoke<AssistantResponse>('ai-project-assistant', {
-    body: { message, conversationId, mode },
+    body: {
+      message,
+      conversationId,
+      mode,
+      ...(scopedPayload
+        ? {
+            roleScope: scopedPayload.roleScope,
+            guardrailInstruction: scopedPayload.systemGuardrailInstruction,
+            scopedContext: compactScopedContext,
+          }
+        : {}),
+    },
   })
   if (error) {
     if (typeof error === 'object' && 'context' in error && error.context instanceof Response) {

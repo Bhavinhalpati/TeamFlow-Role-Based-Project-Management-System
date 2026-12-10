@@ -317,3 +317,301 @@ html:not(.dark) .app-content .status-planning {
   border: 0;
   color: var(--status-planning-text);
 }
+
+@keyframes teamflow-hero-art-reveal {
+  from {
+    opacity: 0;
+    transform: scale(1.045);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes teamflow-hero-art-drift {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.018) translateY(-0.25%);
+  }
+}
+
+@keyframes teamflow-hero-copy-enter {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes teamflow-hero-atmosphere-pulse {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 0.8;
+  }
+}
+
+.teamflow-hero-art {
+  animation: teamflow-hero-art-reveal 1.1s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.teamflow-hero-art--active {
+  animation:
+    teamflow-hero-art-reveal 1.1s cubic-bezier(0.2, 0.7, 0.2, 1) both,
+    teamflow-hero-art-drift 22s ease-in-out 1.1s infinite;
+}
+
+.teamflow-hero-copy > * {
+  animation: teamflow-hero-copy-enter 700ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.teamflow-hero-copy > :nth-child(1) { animation-delay: 80ms; }
+.teamflow-hero-copy > :nth-child(2) { animation-delay: 160ms; }
+.teamflow-hero-copy > :nth-child(3) { animation-delay: 240ms; }
+.teamflow-hero-copy > :nth-child(4) { animation-delay: 320ms; }
+.teamflow-hero-copy > :nth-child(5) { animation-delay: 400ms; }
+
+.teamflow-hero-atmosphere {
+  background-image:
+    radial-gradient(ellipse at 74% 38%, rgba(128, 104, 220, 0.25), transparent 38%),
+    radial-gradient(ellipse at 23% 78%, rgba(59, 130, 190, 0.16), transparent 34%);
+}
+
+.teamflow-hero-atmosphere--active {
+  animation: teamflow-hero-atmosphere-pulse 16s ease-in-out infinite;
+}
+
+@keyframes teamflow-hero-blur-enter {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+    filter: blur(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes teamflow-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0px, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes teamflow-orb-drift {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(1.5%, -2%, 0) scale(1.06);
+  }
+}
+
+@keyframes teamflow-shimmer-sweep {
+  0% {
+    transform: translateX(-140%);
+  }
+  60%,
+  100% {
+    transform: translateX(240%);
+  }
+}
+
+@keyframes teamflow-bar-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+@keyframes teamflow-data-pulse {
+  0% {
+    opacity: 0;
+    transform: translateX(0%);
+  }
+  12%,
+  88% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(calc(100% - 10px));
+  }
+}
+
+@keyframes teamflow-audit-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes teamflow-cursor-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes teamflow-fade-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes teamflow-auth-switch {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes teamflow-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translate3d(8px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes teamflow-shake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20%,
+  60% {
+    transform: translate3d(-5px, 0, 0);
+  }
+  40%,
+  80% {
+    transform: translate3d(5px, 0, 0);
+  }
+}
+
+.teamflow-hero-stagger > * {
+  animation: teamflow-hero-blur-enter 750ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.teamflow-hero-stagger > :nth-child(1) { animation-delay: 60ms; }
+.teamflow-hero-stagger > :nth-child(2) { animation-delay: 140ms; }
+.teamflow-hero-stagger > :nth-child(3) { animation-delay: 220ms; }
+.teamflow-hero-stagger > :nth-child(4) { animation-delay: 300ms; }
+.teamflow-hero-stagger > :nth-child(5) { animation-delay: 380ms; }
+
+.teamflow-hero-console-enter {
+  animation: teamflow-hero-blur-enter 850ms cubic-bezier(0.22, 1, 0.36, 1) 200ms both;
+}
+
+.teamflow-float {
+  animation: teamflow-float 6s ease-in-out infinite;
+}
+
+.teamflow-float:hover {
+  animation-play-state: paused;
+}
+
+.teamflow-orb-drift {
+  animation: teamflow-orb-drift 9s ease-in-out infinite;
+}
+
+.teamflow-shimmer-sweep {
+  animation: teamflow-shimmer-sweep 4.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.teamflow-bar-shimmer {
+  animation: teamflow-bar-shimmer 2.4s linear infinite;
+}
+
+.teamflow-data-pulse {
+  animation: teamflow-data-pulse 3.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.teamflow-audit-enter {
+  animation: teamflow-audit-enter 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.teamflow-cursor-blink {
+  animation: teamflow-cursor-blink 1s step-end infinite;
+}
+
+.teamflow-fade-rise {
+  animation: teamflow-fade-rise 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.teamflow-auth-switch {
+  animation: teamflow-auth-switch 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.teamflow-slide-in-right {
+  animation: teamflow-slide-in-right 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.teamflow-shake {
+  animation: teamflow-shake 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .teamflow-hero-art,
+  .teamflow-hero-art--active,
+  .teamflow-hero-copy > *,
+  .teamflow-hero-atmosphere,
+  .teamflow-hero-atmosphere--active,
+  .teamflow-hero-stagger > *,
+  .teamflow-hero-console-enter,
+  .teamflow-float,
+  .teamflow-orb-drift,
+  .teamflow-shimmer-sweep,
+  .teamflow-bar-shimmer,
+  .teamflow-data-pulse,
+  .teamflow-audit-enter,
+  .teamflow-cursor-blink,
+  .teamflow-fade-rise,
+  .teamflow-auth-switch,
+  .teamflow-slide-in-right,
+  .teamflow-shake {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+  }
+}

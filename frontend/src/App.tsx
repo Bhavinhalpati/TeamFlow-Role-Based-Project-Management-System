@@ -4,6 +4,7 @@ import { Button, ErrorBanner, Loading } from './components/ui'
 import { useAuth } from './contexts/useAuth'
 import { hasPermission } from './lib/permissions'
 import { AppLayout } from './layouts/AppLayout'
+import { HomePage } from './pages/HomePage'
 import type { CustomPermission } from './types'
 
 const LoginPage = lazy(() => import('./pages/AuthPages').then((module) => ({ default: module.LoginPage })))
@@ -31,6 +32,14 @@ function Protected({ children, adminOnly = false, permissions = [] }: { children
   return children
 }
 
+function HomeRoute() {
+  const { user, profile, loading } = useAuth()
+  if (loading) return <Loading />
+  if (!user) return <HomePage />
+  if (!profile) return <Protected><AppLayout><DashboardPage /></AppLayout></Protected>
+  return <AppLayout><DashboardPage /></AppLayout>
+}
+
 function App() {
   return <>
     <Suspense fallback={<Loading />}>
@@ -39,8 +48,8 @@ function App() {
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route index element={<HomeRoute />} />
         <Route element={<Protected><AppLayout /></Protected>}>
-          <Route index element={<DashboardPage />} />
           <Route path="projects" element={<Protected permissions={['projects.view']}><ProjectsPage /></Protected>} />
           <Route path="tasks" element={<Protected permissions={['tasks.view']}><TasksPage /></Protected>} />
           <Route path="assistant" element={<AiAssistantPage />} />

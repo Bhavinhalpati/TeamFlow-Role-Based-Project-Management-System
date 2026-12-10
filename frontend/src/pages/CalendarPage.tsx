@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowRight, BriefcaseBusiness, CalendarDays, ChevronLeft, ChevronRight, Clock3 } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { Button, ErrorBanner, inputClass, Loading, StatusPill } from '../components/ui'
+import { ErrorBanner, inputClass, Loading, StatusPill } from '../components/ui'
 import { supabase } from '../lib/supabase'
 import type { ProjectStatus, TaskStatus } from '../types'
 
@@ -32,12 +32,22 @@ function monthDays(month: Date) {
   return Array.from({ length: daysInCalendar }, (_, index) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + index))
 }
 
+function startOfWeek(date: Date) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() - date.getDay())
+}
+
+function weekDays(weekStart: Date) {
+  return Array.from({ length: 7 }, (_, index) => new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + index))
+}
+
 function formatDate(date: string, options: Intl.DateTimeFormatOptions) {
   return new Date(`${date}T00:00:00`).toLocaleDateString(undefined, options)
 }
 
 export function CalendarPage() {
+  const [viewMode, setViewMode] = useState<'month' | 'week'>('month')
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1))
+  const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()))
   const [tasks, setTasks] = useState<CalendarTask[]>([])
   const [projects, setProjects] = useState<CalendarProject[]>([])
   const [projectFilter, setProjectFilter] = useState('')
@@ -45,42 +55,101 @@ export function CalendarPage() {
   const [todayKey] = useState(() => dateKey(new Date()))
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const days = useMemo(() => monthDays(month), [month])
+
+  const days = useMemo(() => (viewMode === 'week' ? weekDays(weekStart) : monthDays(month)), [month, viewMode, weekStart])
   const rangeStart = dateKey(days[0])
   const rangeEnd = dateKey(days[days.length - 1])
 
-  const load = useCallback(async (isActive: () => boolean) => {
-    const [taskResult, projectResult] = await Promise.all([
-      supabase.from('tasks')
-        .select('id, title, project_id, due_date, status, project:projects(project_name)')
-        .gte('due_date', rangeStart)
-        .lte('due_date', rangeEnd)
-        .order('due_date'),
-      supabase.from('projects')
-        .select('id, project_name, deadline, status')
-        .order('project_name'),
-    ])
-    if (!isActive()) return
-    const loadError = taskResult.error || projectResult.error
-    if (loadError) setError(loadError.message)
-    setTasks((taskResult.data ?? []) as CalendarTask[])
-    setProjects((projectResult.data ?? []) as CalendarProject[])
-    setLoading(false)
-  }, [rangeEnd, rangeStart])
+  const load = useCallback(
+    async (isActive: () => boolean) => {
+      const [taskResult, projectResult] = await Promise.all([
+        supabase
+          .from('tasks')
+          .select('id, title, project_id, due_date, status, project:projects(project_name)')
+          .gte('due_date', rangeStart)
+          .lte('due_date', rangeEnd)
+          .order('due_date'),
+        supabase.from('projects').select('id, project_name, deadline, status').order('project_name'),
+      ])
+      if (!isActive()) return
+      const loadError = taskResult.error || projectResult.error
+      if (loadError) setError(loadError.message)
+      setTasks((taskResult.data ?? []) as CalendarTask[])
+      setProjects((projectResult.data ?? []) as CalendarProject[])
+      setLoading(false)
+    },
+    [rangeEnd, rangeStart],
+  )
 
   useEffect(() => {
     let active = true
+    // eslint-disable-next-line react/set-state-in-effect -- State is updated after the Supabase requests complete.
     load(() => active).catch((loadError: Error) => {
-      if (active) { setError(loadError.message); setLoading(false) }
+      if (active) {
+        setError(loadError.message)
+        setLoading(false)
+      }
     })
-    return () => { active = false }
+    return () => {
+      active = false
+    }
   }, [load])
 
-  const changeMonth = (next: Date) => {
-    setLoading(true)
+  const applyRangeUpdate = (
+    nextMode: 'month' | 'week',
+    nextMonth: Date,
+    nextWeekStart: Date,
+    nextSelectedDate: string,
+  ) => {
+    const nextDays = nextMode === 'week' ? weekDays(nextWeekStart) : monthDays(nextMonth)
+    const nextStart = dateKey(nextDays[0])
+    const nextEnd = dateKey(nextDays[nextDays.length - 1])
+    if (nextStart !== rangeStart || nextEnd !== rangeEnd) {
+      setLoading(true)
+    }
     setError('')
-    setMonth(next)
-    setSelectedDate(dateKey(next))
+    setViewMode(nextMode)
+    setMonth(nextMonth)
+    setWeekStart(nextWeekStart)
+    setSelectedDate(nextSelectedDate)
+  }
+
+  const changeMonth = (next: Date) => {
+    applyRangeUpdate(viewMode, next, startOfWeek(next), dateKey(next))
+  }
+
+  const stepRange = (direction: -1 | 1) => {
+    if (viewMode === 'week') {
+      const nextWeekStart = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + direction * 7)
+      applyRangeUpdate(
+        'week',
+        new Date(nextWeekStart.getFullYear(), nextWeekStart.getMonth(), 1),
+        nextWeekStart,
+        dateKey(nextWeekStart),
+      )
+    } else {
+      changeMonth(new Date(month.getFullYear(), month.getMonth() + direction, 1))
+    }
+  }
+
+  const jumpToToday = () => {
+    const today = new Date()
+    applyRangeUpdate(
+      viewMode,
+      new Date(today.getFullYear(), today.getMonth(), 1),
+      startOfWeek(today),
+      dateKey(today),
+    )
+  }
+
+  const switchViewMode = (nextMode: 'month' | 'week') => {
+    if (nextMode === viewMode) return
+    const selected = new Date(`${selectedDate}T00:00:00`)
+    if (nextMode === 'week') {
+      applyRangeUpdate('week', month, startOfWeek(selected), selectedDate)
+    } else {
+      applyRangeUpdate('month', new Date(selected.getFullYear(), selected.getMonth(), 1), weekStart, selectedDate)
+    }
   }
 
   const events = useMemo(() => {
@@ -96,7 +165,10 @@ export function CalendarPage() {
         href: `/tasks?task=${task.id}`,
       }))
     const projectEvents = projects
-      .filter((project) => project.deadline && project.deadline >= rangeStart && project.deadline <= rangeEnd && (!projectFilter || project.id === projectFilter))
+      .filter(
+        (project) =>
+          project.deadline && project.deadline >= rangeStart && project.deadline <= rangeEnd && (!projectFilter || project.id === projectFilter),
+      )
       .map((project) => ({
         id: `project-${project.id}`,
         date: project.deadline as string,
@@ -108,17 +180,20 @@ export function CalendarPage() {
       }))
     return [...taskEvents, ...projectEvents].sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title))
   }, [projectFilter, projects, rangeEnd, rangeStart, tasks])
+
   const eventsByDate = useMemo(() => {
     const result = new Map<string, typeof events>()
     for (const event of events) result.set(event.date, [...(result.get(event.date) ?? []), event])
     return result
   }, [events])
+
   const availableProjects = useMemo(() => {
     const result = new Map<string, string>()
     for (const task of tasks) result.set(task.project_id, task.project?.[0]?.project_name ?? 'Project')
     for (const project of projects) result.set(project.id, project.project_name)
     return [...result.entries()]
   }, [projects, tasks])
+
   const selectedEvents = eventsByDate.get(selectedDate) ?? []
   const taskEventCount = events.filter((event) => event.kind === 'task').length
   const projectEventCount = events.length - taskEventCount
@@ -126,118 +201,358 @@ export function CalendarPage() {
   if (loading) return <Loading label="Loading your calendar…" />
 
   const summary = [
-    { label: 'Scheduled items', value: events.length, caption: 'Events in this month view' },
-    { label: 'Task deadlines', value: taskEventCount, caption: 'Due dates across your tasks' },
-    { label: 'Project deadlines', value: projectEventCount, caption: 'Dates for visible projects' },
+    {
+      label: 'Scheduled items',
+      value: events.length,
+      caption: viewMode === 'week' ? 'Events in this week view' : 'Events in this month view',
+      icon: CalendarDays,
+      iconTone: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300',
+    },
+    {
+      label: 'Task deadlines',
+      value: taskEventCount,
+      caption: 'Due dates across your tasks',
+      icon: Clock3,
+      iconTone: 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-300',
+    },
+    {
+      label: 'Project milestones',
+      value: projectEventCount,
+      caption: 'Deadlines for visible projects',
+      icon: BriefcaseBusiness,
+      iconTone: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300',
+    },
   ]
 
-  return <div className="space-y-6">
-    <div className="flex flex-col justify-between gap-5 xl:flex-row xl:items-end">
-      <div>
-        <h1 className="text-[1.65rem] leading-8 font-semibold tracking-tight text-ink">Calendar</h1>
-        <p className="mt-2 max-w-xl text-sm leading-6 text-muted">Stay ahead of upcoming work with a clear view of your task due dates and project deadlines.</p>
-      </div>
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <select aria-label="Filter calendar by project" className={`${inputClass} min-w-48`} value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)}>
-          <option value="">All projects</option>
-          {availableProjects.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select>
-        <Button variant="secondary" className="shrink-0" onClick={() => { const today = new Date(); changeMonth(new Date(today.getFullYear(), today.getMonth(), 1)); setSelectedDate(dateKey(today)) }}>Today</Button>
-      </div>
-    </div>
+  const rangeHeading =
+    viewMode === 'week'
+      ? `${days[0].toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${days[6].toLocaleDateString(undefined, {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+        })}`
+      : month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
 
-    {error && <ErrorBanner message={error} />}
-
-    <div className="grid gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:grid-cols-3">
-      {summary.map(({ label, value, caption }) => <div key={label} className="min-w-0 bg-white px-4 py-4 sm:px-5">
-        <p className="text-xs font-semibold text-muted">{label}</p>
-        <p className="mt-1.5 text-2xl font-bold tabular-nums text-ink">{value}</p>
-        <p className="mt-1 text-xs text-slate-500">{caption}</p>
-      </div>)}
-    </div>
-
-    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
-      <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white">
-        <div className="flex flex-col justify-between gap-4 border-b border-slate-200 px-4 py-4 sm:flex-row sm:items-center sm:px-5">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center rounded-xl border border-slate-200 bg-white p-1">
-              <button aria-label="Previous month" onClick={() => changeMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))} className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-ink"><ChevronLeft size={18} /></button>
-              <button aria-label="Next month" onClick={() => changeMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))} className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-ink"><ChevronRight size={18} /></button>
-            </div>
-            <div>
-              <h2 className="text-lg font-bold text-ink">{month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
-              <p className="text-xs text-muted">{events.length} scheduled {events.length === 1 ? 'item' : 'items'}</p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-medium text-slate-500">
-            <span className="inline-flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-blue-500" />Task due</span>
-            <span className="inline-flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-sky-500" />Project deadline</span>
-          </div>
+  return (
+    <div className="space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col justify-between gap-4 xl:flex-row xl:items-end">
+        <div>
+          <h1 className="text-[1.7rem] font-semibold leading-8 tracking-[-.03em] text-[#172b43] dark:text-slate-100">
+            Calendar
+          </h1>
+          <p className="mt-1.5 max-w-xl text-sm leading-6 text-slate-500 dark:text-slate-400">
+            Stay ahead of upcoming work with a clear view of task due dates and project milestones.
+          </p>
         </div>
 
-        <div className="grid grid-cols-7 gap-px border-b border-slate-200 bg-slate-100">
-          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => <span key={day} className="bg-slate-50 px-1 py-3 text-center text-[10px] font-bold uppercase tracking-[.12em] text-slate-400 sm:text-[11px]">{day}</span>)}
-        </div>
-        <div className="grid grid-cols-7 gap-px bg-slate-100">
-          {days.map((day) => {
-            const key = dateKey(day)
-            const dayEvents = eventsByDate.get(key) ?? []
-            const isCurrentMonth = day.getMonth() === month.getMonth()
-            const isSelected = selectedDate === key
-            return <button
-              key={key}
-              onClick={() => {
-                if (!isCurrentMonth) changeMonth(new Date(day.getFullYear(), day.getMonth(), 1))
-                setSelectedDate(key)
-              }}
-              aria-label={`${day.toLocaleDateString()}, ${dayEvents.length} events`}
-              aria-pressed={isSelected}
-              className={`group min-h-20 bg-white px-1.5 py-2 text-left transition hover:bg-blue-50/40 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand sm:min-h-28 sm:px-2.5 sm:py-2.5 ${!isCurrentMonth ? 'bg-slate-50/70 text-slate-300' : 'text-slate-700'} ${isSelected ? 'bg-blue-50/70 shadow-[inset_0_0_0_1px_#c7d2fe]' : ''}`}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Month / Week Toggle Pill */}
+          <div
+            role="tablist"
+            aria-label="Calendar view mode"
+            className="inline-flex rounded-xl border border-slate-200/80 bg-white p-1 shadow-xs dark:border-slate-700 dark:bg-[#182230]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'month'}
+              onClick={() => switchViewMode('month')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                viewMode === 'month'
+                  ? 'bg-[#172b43] text-white shadow-xs dark:bg-indigo-600'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-[#222f40]'
+              }`}
             >
-              <span className={`grid h-7 w-7 place-items-center rounded-full text-xs font-semibold transition ${key === todayKey ? 'bg-brand text-white shadow-sm' : isSelected ? 'bg-white text-brand ring-1 ring-blue-200' : isCurrentMonth ? 'text-slate-700 group-hover:bg-white' : 'text-slate-300'}`}>{day.getDate()}</span>
-              <span className="mt-2 hidden space-y-1.5 sm:block">
-                {dayEvents.slice(0, 2).map((event) => <span key={event.id} className={`flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-[10px] font-semibold ${event.kind === 'project' ? 'bg-sky-50 text-sky-700' : 'bg-blue-50 text-blue-700'}`}>
-                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${event.kind === 'project' ? 'bg-sky-500' : 'bg-blue-500'}`} />
-                  <span className="truncate">{event.kind === 'project' ? 'Project: ' : ''}{event.title}</span>
-                </span>)}
-                {dayEvents.length > 2 && <span className="block pl-1.5 text-[10px] font-medium text-slate-400">+{dayEvents.length - 2} more</span>}
-              </span>
-              {dayEvents.length > 0 && <span className="mt-2 flex gap-1 sm:hidden">{dayEvents.slice(0, 3).map((event) => <span key={event.id} className={`h-1.5 w-1.5 rounded-full ${event.kind === 'project' ? 'bg-sky-500' : 'bg-blue-500'}`} />)}</span>}
+              Month
             </button>
-          })}
-        </div>
-      </section>
-
-      <aside className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-        <div className="border-b border-slate-200 bg-slate-50 px-5 py-5">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[.12em] text-brand">Selected day</p>
-              <h2 className="mt-2 text-xl font-bold leading-tight text-ink">{formatDate(selectedDate, { weekday: 'long' })}</h2>
-              <p className="mt-1 text-sm text-muted">{formatDate(selectedDate, { month: 'long', day: 'numeric', year: 'numeric' })}</p>
-            </div>
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-brand shadow-sm"><CalendarDays size={19} /></span>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'week'}
+              onClick={() => switchViewMode('week')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                viewMode === 'week'
+                  ? 'bg-[#172b43] text-white shadow-xs dark:bg-indigo-600'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-[#222f40]'
+              }`}
+            >
+              Week
+            </button>
           </div>
-          <p className="mt-4 inline-flex rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-sm">{selectedEvents.length} scheduled {selectedEvents.length === 1 ? 'item' : 'items'}</p>
+
+          <select
+            aria-label="Filter calendar by project"
+            className={`${inputClass} min-w-44 py-2 text-xs sm:w-48`}
+            value={projectFilter}
+            onChange={(event) => setProjectFilter(event.target.value)}
+          >
+            <option value="">All projects</option>
+            {availableProjects.map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={jumpToToday}
+            className="inline-flex h-10 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 bg-white px-3.5 text-xs font-semibold text-[#172b43] shadow-xs transition hover:border-indigo-200 hover:bg-indigo-50/50 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-500/15 dark:border-slate-700 dark:bg-[#182230] dark:text-slate-200"
+          >
+            Today
+          </button>
         </div>
-        <div className="p-4">
-          {selectedEvents.length ? <div className="space-y-2">
-            {selectedEvents.map((event) => <Link key={event.id} to={event.href} className="group flex items-start gap-3 rounded-xl border border-slate-200 p-3 transition hover:border-blue-100 hover:bg-blue-50/40">
-              <span className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-lg ${event.kind === 'project' ? 'bg-sky-50 text-sky-600' : 'bg-blue-50 text-blue-600'}`}>{event.kind === 'project' ? <BriefcaseBusiness size={16} /> : <Clock3 size={16} />}</span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold text-ink">{event.title}</span>
-                <span className="mt-1 block truncate text-xs text-muted">{event.kind === 'project' ? 'Project deadline' : event.subtitle}</span>
-                <span className="mt-2 inline-flex"><StatusPill status={event.status} /></span>
+      </div>
+
+      {error && <ErrorBanner message={error} />}
+
+      {/* Summary Stat Cards */}
+      <div className="grid gap-4 sm:grid-cols-3">
+        {summary.map(({ label, value, caption, icon: Icon, iconTone }) => (
+          <div
+            key={label}
+            className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition hover:border-indigo-200 dark:border-slate-700 dark:bg-[#182230]"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">{label}</p>
+                <p className="mt-2 text-3xl font-bold tabular-nums text-[#172b43] dark:text-slate-100">{value}</p>
+              </div>
+              <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${iconTone}`}>
+                <Icon size={18} />
               </span>
-              <ArrowRight size={15} className="mt-1 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-brand" />
-            </Link>)}
-          </div> : <div className="flex min-h-48 flex-col items-center justify-center px-3 text-center">
-            <span className="grid h-12 w-12 place-items-center rounded-2xl bg-slate-50 text-slate-400"><CalendarDays size={21} /></span>
-            <h3 className="mt-3 text-sm font-semibold text-ink">Nothing scheduled</h3>
-            <p className="mt-1 max-w-xs text-xs leading-5 text-muted">No accessible task due dates or project deadlines fall on this day.</p>
-          </div>}
-        </div>
-      </aside>
+            </div>
+            <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">{caption}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Main Scheduler + Selected Day Panel */}
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-700 dark:bg-[#182230]">
+          <div className="flex flex-col justify-between gap-4 border-b border-slate-200/80 px-4 py-4 sm:flex-row sm:items-center sm:px-5 dark:border-slate-700">
+            <div className="flex items-center gap-3">
+              <div className="flex items-center rounded-xl border border-slate-200/80 bg-slate-50/60 p-1 dark:border-slate-700 dark:bg-[#202d42]">
+                <button
+                  aria-label={viewMode === 'week' ? 'Previous week' : 'Previous month'}
+                  onClick={() => stepRange(-1)}
+                  className="rounded-lg p-1.5 text-slate-500 transition hover:bg-white hover:text-[#172b43] hover:shadow-xs dark:text-slate-300 dark:hover:bg-[#182230]"
+                >
+                  <ChevronLeft size={17} />
+                </button>
+                <button
+                  aria-label={viewMode === 'week' ? 'Next week' : 'Next month'}
+                  onClick={() => stepRange(1)}
+                  className="rounded-lg p-1.5 text-slate-500 transition hover:bg-white hover:text-[#172b43] hover:shadow-xs dark:text-slate-300 dark:hover:bg-[#182230]"
+                >
+                  <ChevronRight size={17} />
+                </button>
+              </div>
+              <div>
+                <h2 className="text-base font-bold tracking-tight text-[#172b43] sm:text-lg dark:text-slate-100">
+                  {rangeHeading}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {events.length} scheduled {events.length === 1 ? 'item' : 'items'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+              <span className="inline-flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-indigo-500" />
+                Task due
+              </span>
+              <span className="inline-flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                Project milestone
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-7 gap-px border-b border-slate-200/80 bg-slate-200/70 dark:border-slate-700 dark:bg-slate-700">
+            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => (
+              <span
+                key={day}
+                className="bg-slate-50/90 px-1 py-2.5 text-center text-[10px] font-bold uppercase tracking-[.12em] text-slate-400 sm:text-[11px] dark:bg-[#202d42] dark:text-slate-400"
+              >
+                {day}
+              </span>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-7 gap-px bg-slate-200/70 dark:bg-slate-700">
+            {days.map((day) => {
+              const key = dateKey(day)
+              const dayEvents = eventsByDate.get(key) ?? []
+              const isCurrentMonth = viewMode === 'week' || day.getMonth() === month.getMonth()
+              const isToday = key === todayKey
+              const isSelected = selectedDate === key
+
+              return (
+                <button
+                  key={key}
+                  onClick={() => {
+                    if (viewMode === 'month' && !isCurrentMonth) changeMonth(new Date(day.getFullYear(), day.getMonth(), 1))
+                    setSelectedDate(key)
+                  }}
+                  aria-label={`${day.toLocaleDateString()}, ${dayEvents.length} events`}
+                  aria-pressed={isSelected}
+                  className={`group flex flex-col bg-white px-1.5 py-2 text-left transition hover:bg-indigo-50/35 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 sm:px-2.5 sm:py-2.5 dark:bg-[#182230] dark:hover:bg-[#202d42]/70 ${
+                    viewMode === 'week' ? 'min-h-44 sm:min-h-72' : 'min-h-20 sm:min-h-28'
+                  } ${!isCurrentMonth ? 'bg-slate-50/70 text-slate-300 dark:bg-[#131b26] dark:text-slate-600' : 'text-slate-700 dark:text-slate-200'} ${
+                    isSelected ? 'bg-indigo-50/55 shadow-[inset_0_0_0_1.5px_#6366f1] dark:bg-indigo-950/30' : ''
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-1">
+                    <span
+                      className={`grid h-7 w-7 place-items-center rounded-full text-xs font-semibold transition ${
+                        isToday
+                          ? 'bg-[#0F172A] text-white shadow-xs dark:bg-indigo-600'
+                          : isSelected
+                            ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-200'
+                            : isCurrentMonth
+                              ? 'text-slate-700 group-hover:bg-slate-100 dark:text-slate-200 dark:group-hover:bg-[#222f40]'
+                              : 'text-slate-300 dark:text-slate-600'
+                      }`}
+                    >
+                      {day.getDate()}
+                    </span>
+                    {isToday && (
+                      <span className="hidden rounded-full border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-indigo-700 md:inline-block dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">
+                        Today
+                      </span>
+                    )}
+                  </div>
+
+                  <span className="mt-2 hidden w-full space-y-1.5 sm:block">
+                    {dayEvents.slice(0, viewMode === 'week' ? 5 : 2).map((event) => (
+                      <span
+                        key={event.id}
+                        className={`flex min-w-0 items-center gap-1.5 rounded-md border px-1.5 py-1 text-[10px] font-semibold ${
+                          event.kind === 'project'
+                            ? 'border-emerald-200/80 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200'
+                            : 'border-indigo-200/80 bg-indigo-50 text-indigo-700 dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-200'
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                            event.kind === 'project' ? 'bg-emerald-500' : 'bg-indigo-500'
+                          }`}
+                        />
+                        <span className="truncate">
+                          {event.kind === 'project' ? 'Milestone: ' : ''}
+                          {event.title}
+                        </span>
+                      </span>
+                    ))}
+                    {dayEvents.length > (viewMode === 'week' ? 5 : 2) && (
+                      <span className="block pl-1.5 text-[10px] font-semibold text-slate-400">
+                        +{dayEvents.length - (viewMode === 'week' ? 5 : 2)} more
+                      </span>
+                    )}
+                  </span>
+
+                  {dayEvents.length > 0 && (
+                    <span className="mt-2 flex gap-1 sm:hidden">
+                      {dayEvents.slice(0, 3).map((event) => (
+                        <span
+                          key={event.id}
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            event.kind === 'project' ? 'bg-emerald-500' : 'bg-indigo-500'
+                          }`}
+                        />
+                      ))}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        </section>
+
+        {/* Selected Day Side Panel */}
+        <aside className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-700 dark:bg-[#182230]">
+          <div className="border-b border-slate-200/80 bg-slate-50/80 px-5 py-5 dark:border-slate-700 dark:bg-[#202d42]">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <p className="text-[10.5px] font-bold uppercase tracking-[.14em] text-indigo-600 dark:text-indigo-300">
+                    Selected day
+                  </p>
+                  {selectedDate === todayKey && (
+                    <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">
+                      Today
+                    </span>
+                  )}
+                </div>
+                <h2 className="mt-1.5 text-xl font-bold leading-tight text-[#172b43] dark:text-slate-100">
+                  {formatDate(selectedDate, { weekday: 'long' })}
+                </h2>
+                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                  {formatDate(selectedDate, { month: 'long', day: 'numeric', year: 'numeric' })}
+                </p>
+              </div>
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-slate-200/80 bg-white text-indigo-600 shadow-xs dark:border-slate-700 dark:bg-[#182230] dark:text-indigo-300">
+                <CalendarDays size={19} />
+              </span>
+            </div>
+            <p className="mt-4 inline-flex rounded-full border border-slate-200/80 bg-white px-3 py-1 text-xs font-semibold text-slate-600 shadow-2xs dark:border-slate-700 dark:bg-[#182230] dark:text-slate-300">
+              {selectedEvents.length} scheduled {selectedEvents.length === 1 ? 'item' : 'items'}
+            </p>
+          </div>
+
+          <div className="p-4">
+            {selectedEvents.length ? (
+              <div className="space-y-2.5">
+                {selectedEvents.map((event) => (
+                  <Link
+                    key={event.id}
+                    to={event.href}
+                    className="group flex items-start gap-3 rounded-xl border border-slate-200/80 bg-white p-3.5 transition hover:border-indigo-200 hover:bg-indigo-50/30 dark:border-slate-700 dark:bg-[#1b2635]/60 dark:hover:bg-[#202d42]"
+                  >
+                    <span
+                      className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-lg ${
+                        event.kind === 'project'
+                          ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300'
+                      }`}
+                    >
+                      {event.kind === 'project' ? <BriefcaseBusiness size={16} /> : <Clock3 size={16} />}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold text-[#172b43] dark:text-slate-100">
+                        {event.title}
+                      </span>
+                      <span className="mt-0.5 block truncate text-xs text-slate-500 dark:text-slate-400">
+                        {event.kind === 'project' ? 'Project milestone' : event.subtitle}
+                      </span>
+                      <span className="mt-2 inline-flex">
+                        <StatusPill status={event.status} />
+                      </span>
+                    </span>
+                    <ArrowRight
+                      size={15}
+                      className="mt-1 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-indigo-600"
+                    />
+                  </Link>
+                ))}
+              </div>
+            ) : (
+              <div className="flex min-h-48 flex-col items-center justify-center px-3 text-center">
+                <span className="grid h-12 w-12 place-items-center rounded-2xl border border-slate-200/80 bg-slate-50 text-slate-400 dark:border-slate-700 dark:bg-[#202d42]">
+                  <CalendarDays size={21} />
+                </span>
+                <h3 className="mt-3 text-sm font-semibold text-[#172b43] dark:text-slate-100">Nothing scheduled</h3>
+                <p className="mt-1 max-w-xs text-xs leading-5 text-slate-500 dark:text-slate-400">
+                  No accessible task due dates or project deadlines fall on this day.
+                </p>
+              </div>
+            )}
+          </div>
+        </aside>
+      </div>
     </div>
-  </div>
+  )
 }
