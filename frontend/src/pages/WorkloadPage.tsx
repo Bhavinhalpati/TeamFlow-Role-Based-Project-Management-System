@@ -40,9 +40,9 @@ type WorkloadTask = {
 
 const CAPACITY_TARGET_TASKS = 5
 
-function getInitials(name: string) {
+function getInitials(name: string | null | undefined) {
   return (
-    name
+    (name ?? '')
       .split(/\s+/)
       .filter(Boolean)
       .slice(0, 2)
@@ -50,6 +50,11 @@ function getInitials(name: string) {
       .join('')
       .toUpperCase() || 'U'
   )
+}
+
+function formatDueDate(value: string) {
+  const parsed = new Date(value.includes('T') ? value : `${value}T00:00:00`)
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
 function getUtilizationConfig(activeTasks: number) {
@@ -99,17 +104,17 @@ function WorkloadKpiCard({
   iconTone: string
 }) {
   return (
-    <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition hover:border-indigo-200 dark:border-slate-700 dark:bg-[#182230]">
+    <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition hover:border-indigo-200 dark:border-white/[0.08] dark:bg-[#0A0A0D]">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">{title}</p>
-          <p className="mt-2 text-3xl font-bold tracking-tight tabular-nums text-[#172b43] dark:text-slate-100">{value}</p>
+          <p className="mt-2 text-3xl font-bold tracking-tight tabular-nums text-slate-900 dark:text-white">{value}</p>
         </div>
         <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${iconTone}`}>
           <Icon size={19} />
         </span>
       </div>
-      <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-700/70">
+      <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-white/[0.08]">
         <span className="truncate text-xs text-slate-500 dark:text-slate-400">{subtext}</span>
         <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${pillTone}`}>{pill}</span>
       </div>
@@ -180,14 +185,14 @@ export function WorkloadPage() {
       {/* Page Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-[1.7rem] font-semibold leading-8 tracking-[-.03em] text-[#172b43] dark:text-slate-100">
+          <h1 className="text-[1.7rem] font-semibold leading-8 tracking-[-.03em] text-slate-900 dark:text-white">
             Team workload
           </h1>
           <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
             Monitor active capacity, balance assignments, and catch overallocated teammates early.
           </p>
         </div>
-        <div className="inline-flex items-center gap-2 self-start rounded-xl border border-slate-200/80 bg-white px-3.5 py-2 text-xs font-semibold text-slate-600 shadow-xs sm:self-auto dark:border-slate-700 dark:bg-[#182230] dark:text-slate-300">
+        <div className="inline-flex items-center gap-2 self-start rounded-xl border border-slate-200/80 bg-white px-3.5 py-2 text-xs font-semibold text-slate-600 shadow-xs sm:self-auto dark:border-white/[0.08] dark:bg-[#0A0A0D] dark:text-slate-300">
           <CheckCircle2 size={15} className="text-emerald-600" />
           <span>{metrics.completed} completed</span>
           <span className="text-slate-300">·</span>
@@ -233,10 +238,10 @@ export function WorkloadPage() {
       </div>
 
       {/* Individual Capacity Rows */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6 dark:border-slate-700 dark:bg-[#182230]">
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6 dark:border-white/[0.08] dark:bg-[#0A0A0D]">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold tracking-tight text-[#172b43] dark:text-slate-100">Individual capacity</h2>
+            <h2 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">Individual capacity</h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               Click any teammate row to expand their task breakdown.
             </p>
@@ -268,13 +273,13 @@ export function WorkloadPage() {
               return (
                 <article
                   key={row.user_id}
-                  className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white transition hover:border-indigo-200 dark:border-slate-700 dark:bg-[#1b2635]/60"
+                  className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white transition hover:border-indigo-200 dark:border-white/[0.08] dark:bg-[#0A0A0D]"
                 >
                   <button
                     type="button"
                     aria-expanded={isExpanded}
                     onClick={() => toggleExpand(row.user_id)}
-                    className="flex w-full flex-col gap-4 p-4 text-left transition hover:bg-slate-50/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500/30 sm:p-5 lg:flex-row lg:items-center lg:justify-between dark:hover:bg-[#202d42]/60"
+                    className="flex w-full flex-col gap-4 p-4 text-left transition hover:bg-slate-50/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500/30 sm:p-5 lg:flex-row lg:items-center lg:justify-between dark:hover:bg-white/[0.05]"
                   >
                     {/* Member Identity + Role Badge */}
                     <div className="flex min-w-0 items-center gap-3.5 lg:w-72 lg:shrink-0">
@@ -283,14 +288,14 @@ export function WorkloadPage() {
                       </span>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <p className="truncate text-sm font-semibold text-[#172b43] dark:text-slate-100">{row.full_name}</p>
+                          <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{row.full_name}</p>
                           <span className="rounded-full border border-indigo-200/80 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:border-indigo-800/60 dark:bg-indigo-950/60 dark:text-indigo-200">
                             {row.role_name}
                           </span>
                         </div>
                         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                           {row.project_count} {row.project_count === 1 ? 'project' : 'projects'} ·{' '}
-                          <span className="font-semibold text-[#172b43] dark:text-slate-200">{row.total_tasks}</span> assigned
+                          <span className="font-semibold text-slate-900 dark:text-white">{row.total_tasks}</span> assigned
                           {row.overdue_tasks > 0 && (
                             <span className="ml-2 font-semibold text-rose-600 dark:text-rose-400">
                               · {row.overdue_tasks} overdue
@@ -307,9 +312,9 @@ export function WorkloadPage() {
                           <span className="font-medium text-slate-500 dark:text-slate-400">
                             {active} active {active === 1 ? 'task' : 'tasks'} · {row.completed_tasks} completed
                           </span>
-                          <span className="font-bold tabular-nums text-[#172b43] dark:text-slate-100">{util.percent}%</span>
+                          <span className="font-bold tabular-nums text-slate-900 dark:text-white">{util.percent}%</span>
                         </div>
-                        <div className="h-2.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700/70">
+                        <div className="h-2.5 overflow-hidden rounded-full bg-slate-100 dark:bg-[#0E0E12]">
                           <div
                             className={`h-full rounded-full transition-all duration-300 ${util.barClass}`}
                             style={{ width: `${util.barWidth}%` }}
@@ -321,7 +326,7 @@ export function WorkloadPage() {
                         {util.label}
                       </span>
 
-                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-slate-200/80 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-300">
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-slate-200/80 bg-slate-50 text-slate-500 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300">
                         {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                       </span>
                     </div>
@@ -329,10 +334,10 @@ export function WorkloadPage() {
 
                   {/* Expandable Task Breakdown */}
                   {isExpanded && (
-                    <div className="border-t border-slate-200/80 bg-slate-50/70 px-4 py-4 sm:px-5 dark:border-slate-700 dark:bg-[#151f2d]">
+                    <div className="border-t border-slate-200/80 bg-slate-50/70 px-4 py-4 sm:px-5 dark:border-white/[0.08] dark:bg-[#0E0E12]">
                       <div className="mb-3.5 flex flex-wrap items-center gap-2">
                         {[
-                          { label: 'To do', count: row.todo_tasks, tone: 'bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-slate-300' },
+                          { label: 'To do', count: row.todo_tasks, tone: 'bg-slate-200/80 text-slate-700 dark:bg-[#0E0E12] dark:text-slate-300' },
                           { label: 'In progress', count: row.in_progress_tasks, tone: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200' },
                           { label: 'In review', count: row.review_tasks, tone: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-200' },
                           { label: 'Completed', count: row.completed_tasks, tone: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200' },
@@ -358,10 +363,10 @@ export function WorkloadPage() {
                               <Link
                                 key={task.id}
                                 to={`/tasks?task=${task.id}`}
-                                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-xs transition hover:border-indigo-200 hover:bg-indigo-50/20 dark:border-slate-700 dark:bg-[#182230]"
+                                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-xs transition hover:border-indigo-200 hover:bg-indigo-50/20 dark:border-white/[0.08] dark:bg-[#0A0A0D]"
                               >
                                 <div className="min-w-0 flex-1">
-                                  <p className="truncate font-semibold text-[#172b43] dark:text-slate-100">{task.title}</p>
+                                  <p className="truncate font-semibold text-slate-900 dark:text-white">{task.title}</p>
                                   <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
                                     {projectName ?? 'Project'}
                                   </p>
@@ -372,7 +377,7 @@ export function WorkloadPage() {
                                   {task.due_date && (
                                     <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
                                       <CalendarDays size={12} className="text-slate-400" />
-                                      {new Date(`${task.due_date}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                                      {formatDueDate(task.due_date)}
                                     </span>
                                   )}
                                   <ArrowRight size={13} className="text-slate-300" />

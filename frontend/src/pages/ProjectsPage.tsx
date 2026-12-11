@@ -15,7 +15,7 @@ import {
 import { Link } from 'react-router-dom'
 import { Button, EmptyState, ErrorBanner, Field, inputClass, Loading, Modal } from '../components/ui'
 import { useAuth } from '../contexts/useAuth'
-import { hasPermission } from '../lib/permissions'
+import { hasPermission, normalizeRole } from '../lib/permissions'
 import { supabase } from '../lib/supabase'
 import type { Priority, Profile, Project, ProjectStatus } from '../types'
 
@@ -61,7 +61,7 @@ function ProjectStatusBadge({ status }: { status: ProjectStatus }) {
     },
     on_hold: {
       label: 'On Hold',
-      className: 'border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
+      className: 'border-slate-200 bg-slate-100 text-slate-600 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300',
     },
   }
   const { label, className } = styles[status] ?? styles.planning
@@ -77,8 +77,8 @@ function ProjectPriorityPill({ priority }: { priority: Priority | 'standard' }) 
     urgent: { label: 'Urgent', className: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200' },
     high: { label: 'High', className: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200' },
     medium: { label: 'Medium', className: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-200' },
-    low: { label: 'Low', className: 'border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300' },
-    standard: { label: 'Standard', className: 'border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300' },
+    low: { label: 'Low', className: 'border-slate-200 bg-slate-100 text-slate-600 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300' },
+    standard: { label: 'Standard', className: 'border-slate-200 bg-slate-100 text-slate-600 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300' },
   }
   const { label, className } = config[priority]
   return (
@@ -93,6 +93,11 @@ function getInitials(name: string) {
   if (!parts.length) return 'M'
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+}
+
+function formatProjectDeadline(value: string, options: Intl.DateTimeFormatOptions) {
+  const parsed = new Date(value.includes('T') ? value : `${value}T00:00:00`)
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString(undefined, options)
 }
 
 function getHighestPriority(projectTasks: ProjectTaskSummary[]): Priority | 'standard' {
@@ -127,7 +132,7 @@ function ProjectActionMenu({
             setOpen(false)
           }
         }}
-        className="grid h-8 w-8 place-items-center rounded-lg border border-transparent text-slate-400 transition hover:border-slate-200 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 data-[open=true]:opacity-100 dark:hover:border-slate-700 dark:hover:bg-[#222f40] dark:hover:text-slate-200"
+        className="grid h-8 w-8 place-items-center rounded-lg border border-transparent text-slate-400 transition hover:border-slate-200 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 data-[open=true]:opacity-100 dark:hover:border-slate-700 dark:hover:bg-white/[0.05] dark:hover:text-slate-200"
         data-open={open}
       >
         <MoreHorizontal size={16} />
@@ -136,7 +141,7 @@ function ProjectActionMenu({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-9 z-20 w-36 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-[#182230]"
+          className="absolute right-0 top-9 z-20 w-36 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-lg dark:border-white/[0.08] dark:bg-[#0A0A0D]"
         >
           <button
             type="button"
@@ -146,7 +151,7 @@ function ProjectActionMenu({
               setOpen(false)
               onEdit()
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-700 transition hover:bg-slate-100 hover:text-[#172b43] dark:text-slate-200 dark:hover:bg-[#222f40]"
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-700 transition hover:bg-slate-100 hover:text-slate-900 dark:text-white dark:hover:bg-white/[0.05]"
           >
             <Pencil size={13} />
             Edit project
@@ -172,7 +177,7 @@ function ProjectActionMenu({
 
 export function ProjectsPage() {
   const { profile } = useAuth()
-  const isAdmin = profile?.role === 'admin'
+  const isAdmin = normalizeRole(profile?.role) === 'admin'
   const [projects, setProjects] = useState<Project[]>([])
   const [projectTasks, setProjectTasks] = useState<ProjectTaskSummary[]>([])
   const [profiles, setProfiles] = useState<Profile[]>([])
@@ -243,7 +248,7 @@ export function ProjectsPage() {
         .filter((userId) =>
           profiles.some(
             (person) =>
-              person.id === userId && (person.role === 'developer' || person.custom_role_id) && hasPermission(person, 'projects.view'),
+              person.id === userId && (normalizeRole(person.role) === 'developer' || person.custom_role_id) && hasPermission(person, 'projects.view'),
           ),
         ),
     )
@@ -258,7 +263,7 @@ export function ProjectsPage() {
       (userId) =>
         profiles.some(
           (person) =>
-            person.id === userId && (person.role === 'developer' || person.custom_role_id) && hasPermission(person, 'projects.view'),
+            person.id === userId && (normalizeRole(person.role) === 'developer' || person.custom_role_id) && hasPermission(person, 'projects.view'),
         ) && !selectedMembers.includes(userId),
     )
     const added = selectedMembers.filter((userId) => !currentIds.includes(userId)).map((user_id) => ({ project_id: projectId, user_id }))
@@ -391,7 +396,7 @@ export function ProjectsPage() {
       {/* Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-[1.7rem] font-semibold leading-8 tracking-[-.03em] text-[#172b43] dark:text-slate-100">
+          <h1 className="text-[1.7rem] font-semibold leading-8 tracking-[-.03em] text-slate-900 dark:text-white">
             Projects
           </h1>
           <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">Plan, track, and deliver work together.</p>
@@ -400,7 +405,7 @@ export function ProjectsPage() {
           <button
             type="button"
             onClick={openNew}
-            className="inline-flex min-h-10 items-center justify-center gap-2 self-start rounded-xl bg-[#0F172A] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-[#172b43] hover:shadow-md focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#172b43]/25 sm:self-auto dark:bg-indigo-600 dark:hover:bg-indigo-500"
+            className="inline-flex min-h-10 items-center justify-center gap-2 self-start rounded-xl bg-[#0F172A] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-md focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#172b43]/25 sm:self-auto dark:bg-white dark:text-[#050507] dark:hover:bg-slate-200"
           >
             <Plus size={16} strokeWidth={2.4} /> New project
           </button>
@@ -409,13 +414,13 @@ export function ProjectsPage() {
 
       {error && <ErrorBanner message={error} />}
       {notice && (
-        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
           {notice}
         </div>
       )}
 
       {/* Filter & View Bar */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm lg:flex-row lg:items-center lg:justify-between dark:border-slate-700 dark:bg-[#182230]">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm lg:flex-row lg:items-center lg:justify-between dark:border-white/[0.08] dark:bg-[#0A0A0D]">
         <div role="group" aria-label="Filter projects by status" className="flex flex-wrap items-center gap-1.5">
           {STATUS_FILTERS.map((filter) => {
             const active = statusFilter === filter.id
@@ -427,14 +432,14 @@ export function ProjectsPage() {
                 onClick={() => setStatusFilter(filter.id)}
                 className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 ${
                   active
-                    ? 'bg-[#172b43] text-white shadow-xs dark:bg-indigo-600'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-[#222f40]'
+                    ? 'bg-[#0F172A] text-white shadow-xs dark:bg-white dark:text-[#050507]'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/[0.05]'
                 }`}
               >
                 {filter.label}
                 <span
                   className={`rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${
-                    active ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-500 dark:bg-[#222f40] dark:text-slate-400'
+                    active ? 'bg-white/15 text-white dark:bg-slate-900/15 dark:text-[#050507]' : 'bg-slate-100 text-slate-500 dark:bg-[#0E0E12] dark:text-slate-400'
                   }`}
                 >
                   {statusCounts[filter.id]}
@@ -459,7 +464,7 @@ export function ProjectsPage() {
           <div
             role="group"
             aria-label="Project layout view"
-            className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-700 dark:bg-[#202d42]"
+            className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-white/[0.08] dark:bg-[#0E0E12]"
           >
             <button
               type="button"
@@ -468,7 +473,7 @@ export function ProjectsPage() {
               onClick={() => setViewMode('grid')}
               className={`grid h-7 w-8 place-items-center rounded-lg transition ${
                 viewMode === 'grid'
-                  ? 'bg-white text-[#172b43] shadow-xs dark:bg-[#182230] dark:text-white'
+                  ? 'bg-white text-slate-900 dark:text-white shadow-xs dark:bg-[#0A0A0D] dark:text-white'
                   : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
               }`}
             >
@@ -481,7 +486,7 @@ export function ProjectsPage() {
               onClick={() => setViewMode('list')}
               className={`grid h-7 w-8 place-items-center rounded-lg transition ${
                 viewMode === 'list'
-                  ? 'bg-white text-[#172b43] shadow-xs dark:bg-[#182230] dark:text-white'
+                  ? 'bg-white text-slate-900 dark:text-white shadow-xs dark:bg-[#0A0A0D] dark:text-white'
                   : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
               }`}
             >
@@ -531,10 +536,10 @@ export function ProjectsPage() {
             return (
               <article
                 key={project.id}
-                className="group relative flex flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md sm:p-6 dark:border-slate-700 dark:bg-[#182230]"
+                className="group relative flex flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md sm:p-6 dark:border-white/[0.08] dark:bg-[#0A0A0D]"
               >
                 {/* Subtle top progress bar */}
-                <div aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-slate-100 dark:bg-slate-800">
+                <div aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-slate-100 dark:bg-[#0E0E12]">
                   <div
                     className={`h-full transition-all duration-300 ${
                       meta.percent === 100
@@ -564,7 +569,7 @@ export function ProjectsPage() {
                   )}
                 </div>
 
-                <h2 className="mt-4 text-lg font-bold tracking-tight text-[#172b43] dark:text-slate-100">
+                <h2 className="mt-4 text-lg font-bold tracking-tight text-slate-900 dark:text-white">
                   {project.project_name}
                 </h2>
                 <p className="mt-1.5 line-clamp-2 min-h-10 text-sm leading-5 text-slate-500 dark:text-slate-400">
@@ -572,16 +577,16 @@ export function ProjectsPage() {
                 </p>
 
                 {/* Progress summary */}
-                <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-700/70 dark:bg-[#202d42]/60">
+                <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 dark:border-white/[0.08] dark:bg-[#0E0E12]">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-slate-500 dark:text-slate-400">
                       {meta.done} of {meta.total} tasks completed
                     </span>
-                    <span className="font-bold tabular-nums text-[#172b43] dark:text-slate-200">{meta.percent}%</span>
+                    <span className="font-bold tabular-nums text-slate-900 dark:text-white">{meta.percent}%</span>
                   </div>
                 </div>
 
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 text-xs text-slate-500 dark:border-slate-700/70 dark:text-slate-400">
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 text-xs text-slate-500 dark:border-white/[0.08] dark:text-slate-400">
                   {/* Team avatar stack */}
                   <div className="flex items-center gap-2">
                     <div className="flex -space-x-1.5">
@@ -589,13 +594,13 @@ export function ProjectsPage() {
                         <span
                           key={memberName}
                           title={memberName}
-                          className="grid h-7 w-7 place-items-center rounded-full border-2 border-white bg-indigo-100 text-[10px] font-bold text-indigo-800 dark:border-[#182230] dark:bg-indigo-950 dark:text-indigo-200"
+                          className="grid h-7 w-7 place-items-center rounded-full border-2 border-white bg-indigo-100 text-[10px] font-bold text-indigo-800 dark:border-white/[0.08] dark:bg-indigo-950 dark:text-indigo-200"
                         >
                           {getInitials(memberName)}
                         </span>
                       ))}
                       {meta.members.length > 3 && (
-                        <span className="grid h-7 w-7 place-items-center rounded-full border-2 border-white bg-slate-100 text-[10px] font-bold text-slate-600 dark:border-[#182230] dark:bg-slate-800 dark:text-slate-300">
+                        <span className="grid h-7 w-7 place-items-center rounded-full border-2 border-white bg-slate-100 text-[10px] font-bold text-slate-600 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300">
                           +{meta.members.length - 3}
                         </span>
                       )}
@@ -610,7 +615,7 @@ export function ProjectsPage() {
                       <>
                         <CalendarDays size={14} className="text-slate-400" />
                         Due{' '}
-                        {new Date(`${project.deadline}T00:00:00`).toLocaleDateString(undefined, {
+                        {formatProjectDeadline(project.deadline, {
                           month: 'short',
                           day: 'numeric',
                           year: 'numeric',
@@ -638,7 +643,7 @@ export function ProjectsPage() {
           })}
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-700 dark:bg-[#182230]">
+        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-white/[0.08] dark:bg-[#0A0A0D]">
           <div className="divide-y divide-slate-100 dark:divide-slate-700/70">
             {visible.map((project, index) => {
               const meta = projectMetaById.get(project.id) ?? { total: 0, done: 0, percent: 0, priority: 'standard' as const, members: [] }
@@ -651,7 +656,7 @@ export function ProjectsPage() {
               return (
                 <div
                   key={project.id}
-                  className="group flex flex-col gap-4 p-4 transition hover:bg-slate-50/80 sm:flex-row sm:items-center sm:justify-between sm:px-6 dark:hover:bg-[#202d42]/50"
+                  className="group flex flex-col gap-4 p-4 transition hover:bg-slate-50/80 sm:flex-row sm:items-center sm:justify-between sm:px-6 dark:hover:bg-white/[0.05]"
                 >
                   <div className="flex min-w-0 flex-1 items-start gap-3.5 sm:items-center">
                     <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${iconTones[index % 3]}`}>
@@ -661,7 +666,7 @@ export function ProjectsPage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <Link
                           to={`/tasks?project=${project.id}`}
-                          className="truncate text-sm font-bold text-[#172b43] hover:text-indigo-600 dark:text-slate-100"
+                          className="truncate text-sm font-bold text-slate-900 dark:text-white hover:text-indigo-600 dark:text-white"
                         >
                           {project.project_name}
                         </Link>
@@ -678,9 +683,9 @@ export function ProjectsPage() {
                     <div className="w-32">
                       <div className="mb-1 flex justify-between text-[11px]">
                         <span className="text-slate-500">{meta.done}/{meta.total}</span>
-                        <span className="font-bold tabular-nums text-[#172b43] dark:text-slate-200">{meta.percent}%</span>
+                        <span className="font-bold tabular-nums text-slate-900 dark:text-white">{meta.percent}%</span>
                       </div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
+                      <div className="h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-[#0E0E12]">
                         <div
                           className={`h-full rounded-full ${
                             meta.percent === 100 ? 'bg-emerald-500' : 'bg-indigo-600'
@@ -695,7 +700,7 @@ export function ProjectsPage() {
                         <span
                           key={memberName}
                           title={memberName}
-                          className="grid h-7 w-7 place-items-center rounded-full border-2 border-white bg-indigo-100 text-[10px] font-bold text-indigo-800 dark:border-[#182230] dark:bg-indigo-950 dark:text-indigo-200"
+                          className="grid h-7 w-7 place-items-center rounded-full border-2 border-white bg-indigo-100 text-[10px] font-bold text-indigo-800 dark:border-white/[0.08] dark:bg-indigo-950 dark:text-indigo-200"
                         >
                           {getInitials(memberName)}
                         </span>
@@ -705,14 +710,14 @@ export function ProjectsPage() {
                     <div className="hidden min-w-28 items-center gap-1.5 text-xs text-slate-500 md:inline-flex">
                       <CalendarDays size={13} className="text-slate-400" />
                       {project.deadline
-                        ? new Date(`${project.deadline}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+                        ? formatProjectDeadline(project.deadline, { month: 'short', day: 'numeric' })
                         : 'No deadline'}
                     </div>
 
                     <div className="flex items-center gap-1">
                       <Link
                         to={`/tasks?project=${project.id}`}
-                        className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-indigo-600 hover:bg-indigo-50 dark:text-indigo-300"
+                        className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-indigo-600 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-500/15"
                       >
                         Tasks →
                       </Link>
@@ -765,7 +770,7 @@ export function ProjectsPage() {
               >
                 <option value="">Select a manager</option>
                 {profiles
-                  .filter((person) => person.role === 'manager')
+                  .filter((person) => normalizeRole(person.role) === 'manager')
                   .map((person) => (
                     <option key={person.id} value={person.id}>
                       {person.full_name} · {person.email}
@@ -794,7 +799,7 @@ export function ProjectsPage() {
             <Field label="Project members">
               <div className="max-h-36 space-y-2 overflow-y-auto rounded-xl border border-slate-200 p-3">
                 {profiles
-                  .filter((person) => (person.role === 'developer' || person.custom_role_id) && hasPermission(person, 'projects.view'))
+                  .filter((person) => (normalizeRole(person.role) === 'developer' || person.custom_role_id) && hasPermission(person, 'projects.view'))
                   .map((person) => (
                     <label key={person.id} className="flex items-center gap-2 text-sm text-slate-700">
                       <input
@@ -811,7 +816,7 @@ export function ProjectsPage() {
                       <span className="text-xs text-muted">{person.custom_role?.name ?? person.email}</span>
                     </label>
                   ))}
-                {profiles.filter((person) => (person.role === 'developer' || person.custom_role_id) && hasPermission(person, 'projects.view'))
+                {profiles.filter((person) => (normalizeRole(person.role) === 'developer' || person.custom_role_id) && hasPermission(person, 'projects.view'))
                   .length === 0 && <p className="text-xs text-muted">No eligible project members found.</p>}
               </div>
             </Field>

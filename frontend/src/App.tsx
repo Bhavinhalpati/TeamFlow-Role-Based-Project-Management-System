@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { Button, ErrorBanner, Loading } from './components/ui'
 import { useAuth } from './contexts/useAuth'
-import { hasPermission } from './lib/permissions'
+import { hasPermission, normalizeRole } from './lib/permissions'
 import { AppLayout } from './layouts/AppLayout'
 import { HomePage } from './pages/HomePage'
 import type { CustomPermission } from './types'
@@ -27,7 +27,7 @@ function Protected({ children, adminOnly = false, permissions = [] }: { children
   if (loading) return <Loading />
   if (!user) return <Navigate to="/login" replace />
   if (!profile) return <div className="mx-auto flex min-h-screen max-w-lg flex-col justify-center gap-4 p-6"><ErrorBanner message="Your account is signed in, but its TeamFlow profile could not be loaded. Confirm the database migration is installed, then contact your administrator." /><Button variant="secondary" onClick={signOut}>Sign out</Button></div>
-  if (adminOnly && profile.role !== 'admin') return <Navigate to="/" replace />
+  if (adminOnly && normalizeRole(profile.role) !== 'admin') return <Navigate to="/" replace />
   if (permissions.some((permission) => !hasPermission(profile, permission))) return <Navigate to="/" replace />
   return children
 }

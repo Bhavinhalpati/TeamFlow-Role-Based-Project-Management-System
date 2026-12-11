@@ -20,7 +20,7 @@ import { useSearchParams } from 'react-router-dom'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { Button, EmptyState, ErrorBanner, Field, inputClass, Loading, Modal } from '../components/ui'
 import { useAuth } from '../contexts/useAuth'
-import { hasPermission } from '../lib/permissions'
+import { hasPermission, normalizeRole } from '../lib/permissions'
 import { supabase } from '../lib/supabase'
 import {
   changeProjectChatMember,
@@ -52,9 +52,9 @@ import {
 const reactionChoices = ['👍', '❤️', '🎉']
 const composerEmojis = ['👍', '🎉', '🚀', '✅', '💡', '❤️', '👀', '🙌']
 
-function initials(name: string) {
+function initials(name: string | null | undefined) {
   return (
-    name
+    (name ?? '')
       .split(/\s+/)
       .slice(0, 2)
       .map((part) => part[0] ?? '')
@@ -90,7 +90,7 @@ function formatRoleBadge(rawRole: string | undefined) {
   if (normalized === 'developer' || normalized === 'teammate') {
     return {
       label: 'Developer',
-      className: 'border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
+      className: 'border-slate-200 bg-slate-100 text-slate-600 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300',
     }
   }
   return {
@@ -340,6 +340,21 @@ export function ChatPage() {
       setError(candidateError instanceof Error ? candidateError.message : 'Unable to load teammates.')
     }
   }
+
+  useEffect(() => {
+    if (!memberDialogOpen || !selectedConversation?.project_id) return
+    let active = true
+    void listProjectChatCandidates(selectedConversation.project_id)
+      .then((data) => {
+        if (active) setProjectCandidates(data)
+      })
+      .catch((candidateError: unknown) => {
+        if (active) setError(candidateError instanceof Error ? candidateError.message : 'Unable to load project members.')
+      })
+    return () => {
+      active = false
+    }
+  }, [memberDialogOpen, selectedConversation?.project_id])
 
   useEffect(() => {
     if (!newChatOpen || newChatType !== 'project' || !projectId) return
@@ -605,7 +620,7 @@ export function ChatPage() {
   const isProjectManager = selectedConversation?.conversation_type === 'project' && canManageProjects
   const canDeleteSelectedGroup =
     selectedConversation?.conversation_type === 'project' &&
-    (profile?.role === 'admin' || selectedConversation.created_by === profileId)
+    (normalizeRole(profile?.role) === 'admin' || selectedConversation.created_by === profileId)
   const hasUnlistedDeletableGroups = deletableConversations.some(
     (conversation) => !conversations.some((listedConversation) => listedConversation.conversation_id === conversation.conversation_id),
   )
@@ -627,21 +642,21 @@ export function ChatPage() {
           onClick={() => selectConversation(conversation.conversation_id)}
           className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${
             isSelected
-              ? 'bg-indigo-50/90 text-[#172b43] ring-1 ring-inset ring-indigo-200/80 dark:bg-indigo-950/60 dark:text-white dark:ring-indigo-800/70'
-              : 'hover:bg-slate-50 dark:hover:bg-[#202d42]'
+              ? 'bg-indigo-50/90 text-slate-900 dark:text-white ring-1 ring-inset ring-indigo-200/80 dark:bg-indigo-950/60 dark:text-white dark:ring-indigo-800/70'
+              : 'hover:bg-slate-50 dark:hover:bg-white/[0.05]'
           }`}
         >
           <span
             className={`relative grid h-10 w-10 shrink-0 place-items-center rounded-xl border ${
               isProject
                 ? 'border-indigo-100 bg-indigo-50 text-indigo-600 dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-300'
-                : 'border-slate-200 bg-slate-100 text-[#172b43] dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-200'
+                : 'border-slate-200 bg-slate-100 text-slate-900 dark:text-white dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-200'
             }`}
           >
             {isProject ? <Hash size={17} /> : <span className="text-xs font-bold">{initials(name)}</span>}
             <span
               aria-hidden="true"
-              className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-white dark:border-[#182230] ${
+              className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-white dark:border-white/[0.08] ${
                 isPeerOnline ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
               }`}
             />
@@ -649,7 +664,7 @@ export function ChatPage() {
 
           <span className="min-w-0 flex-1">
             <span className="flex items-center justify-between gap-2">
-              <span className="truncate text-sm font-semibold text-[#172b43] dark:text-slate-100">{name}</span>
+              <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">{name}</span>
               <span className="shrink-0 text-[10px] font-medium text-slate-400">{relativeTime(conversation.last_message_at)}</span>
             </span>
             <span className="mt-0.5 flex items-center justify-between gap-2">
@@ -674,7 +689,7 @@ export function ChatPage() {
       {/* Header */}
       <div className="flex shrink-0 flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-[1.7rem] font-semibold leading-8 tracking-[-.03em] text-[#172b43] dark:text-slate-100">
+          <h1 className="text-[1.7rem] font-semibold leading-8 tracking-[-.03em] text-slate-900 dark:text-white">
             Team chat
           </h1>
           <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
@@ -682,7 +697,7 @@ export function ChatPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2.5">
-          {(profile?.role === 'admin' || hasUnlistedDeletableGroups) && (
+          {(normalizeRole(profile?.role) === 'admin' || hasUnlistedDeletableGroups) && (
             <Button variant="secondary" onClick={() => setGroupManagementOpen(true)}>
               <Users size={15} /> Manage groups
             </Button>
@@ -690,7 +705,7 @@ export function ChatPage() {
           <button
             type="button"
             onClick={() => void openNewChat()}
-            className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#172b43] hover:shadow-md focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#172b43]/25 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+            className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-md focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#172b43]/25 dark:bg-white dark:text-[#050507] dark:hover:bg-slate-200"
           >
             <Plus size={16} strokeWidth={2.4} /> New conversation
           </button>
@@ -703,34 +718,34 @@ export function ChatPage() {
         </div>
       )}
       {notice && (
-        <div role="status" className="shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+        <div role="status" className="shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
           {notice}
         </div>
       )}
       {channelError && (
-        <p role="status" className="shrink-0 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        <p role="status" className="shrink-0 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
           {channelError}
         </p>
       )}
 
       {/* Two-pane Slack/Linear Workspace Chat */}
-      <div className="flex min-h-0 flex-1 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-700 dark:bg-[#182230]">
+      <div className="flex min-h-0 flex-1 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-white/[0.08] dark:bg-[#0A0A0D]">
         {/* Left Sidebar */}
         <aside
-          className={`min-h-0 flex-col border-slate-200/80 bg-white lg:w-[320px] lg:shrink-0 lg:border-r dark:border-slate-700 dark:bg-[#182230] ${
+          className={`min-h-0 flex-col border-slate-200/80 bg-white lg:w-[320px] lg:shrink-0 lg:border-r dark:border-white/[0.08] dark:bg-[#0A0A0D] ${
             selectedId ? 'hidden lg:flex' : 'flex w-full'
           }`}
         >
-          <div className="shrink-0 border-b border-slate-200/80 p-4 dark:border-slate-700">
+          <div className="shrink-0 border-b border-slate-200/80 p-4 dark:border-white/[0.08]">
             <div className="mb-3.5 flex items-center justify-between">
               <div>
-                <h2 className="text-sm font-bold tracking-tight text-[#172b43] dark:text-slate-100">Channels & DMs</h2>
+                <h2 className="text-sm font-bold tracking-tight text-slate-900 dark:text-white">Channels & DMs</h2>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{conversations.length} active threads</p>
               </div>
               <button
                 onClick={() => void openNewChat()}
                 aria-label="Start a conversation"
-                className="grid h-8 w-8 place-items-center rounded-xl border border-slate-200/80 bg-slate-50 text-[#172b43] transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-600 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-200"
+                className="grid h-8 w-8 place-items-center rounded-xl border border-slate-200/80 bg-slate-50 text-slate-900 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-600 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-200 dark:hover:border-white/[0.18] dark:hover:bg-white/[0.06] dark:hover:text-white"
               >
                 <Plus size={16} />
               </button>
@@ -776,11 +791,11 @@ export function ChatPage() {
         </aside>
 
         {/* Main Chat Area */}
-        <section className={`min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white dark:bg-[#182230] ${selectedId ? 'flex' : 'hidden lg:flex'}`}>
+        <section className={`min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white dark:bg-[#0A0A0D] ${selectedId ? 'flex' : 'hidden lg:flex'}`}>
           {selectedConversation ? (
             <>
               {/* Channel Header */}
-              <header className="flex min-h-[72px] shrink-0 items-center justify-between gap-3 border-b border-slate-200/80 bg-white px-4 py-3 sm:px-6 dark:border-slate-700 dark:bg-[#182230]">
+              <header className="flex min-h-[72px] shrink-0 items-center justify-between gap-3 border-b border-slate-200/80 bg-white px-4 py-3 sm:px-6 dark:border-white/[0.08] dark:bg-[#0A0A0D]">
                 <div className="flex min-w-0 items-center gap-3">
                   <button
                     onClick={() => setSearchParams({}, { replace: true })}
@@ -794,7 +809,7 @@ export function ChatPage() {
                   </span>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <h2 className="truncate text-sm font-bold text-[#172b43] dark:text-slate-100">
+                      <h2 className="truncate text-sm font-bold text-slate-900 dark:text-white">
                         {selectedConversation.conversation_type === 'project'
                           ? selectedConversation.conversation_name
                           : selectedConversation.direct_peer_name ?? 'Direct message'}
@@ -853,13 +868,13 @@ export function ChatPage() {
               </header>
 
               {/* Messages Feed */}
-              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-slate-50/70 p-4 sm:p-6 dark:bg-[#131b26]">
+              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-slate-50/70 p-4 sm:p-6 dark:bg-[#0A0A0D]">
                 {!messages.length ? (
                   <div className="flex h-full min-h-64 flex-col items-center justify-center text-center">
                     <span className="grid h-14 w-14 place-items-center rounded-2xl border border-indigo-100 bg-indigo-50 text-indigo-600 dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-300">
                       <MessageCircle size={24} />
                     </span>
-                    <h3 className="mt-4 font-bold text-[#172b43] dark:text-slate-100">This is the beginning</h3>
+                    <h3 className="mt-4 font-bold text-slate-900 dark:text-white">This is the beginning</h3>
                     <p className="mt-1 max-w-sm text-sm leading-6 text-slate-500 dark:text-slate-400">
                       Send a message to start the conversation. Only current members can read it.
                     </p>
@@ -910,8 +925,8 @@ export function ChatPage() {
                           <div
                             className={`rounded-2xl px-4 py-2.5 shadow-xs ${
                               own
-                                ? 'rounded-br-md bg-[#172b43] text-white dark:bg-indigo-600'
-                                : 'rounded-bl-md border border-slate-200/80 bg-white text-slate-700 dark:border-slate-700 dark:bg-[#182230] dark:text-slate-200'
+                                ? 'rounded-br-md bg-[#0F172A] text-white dark:bg-indigo-600'
+                                : 'rounded-bl-md border border-slate-200/80 bg-white text-slate-700 dark:border-white/[0.08] dark:bg-[#0A0A0D] dark:text-slate-200'
                             }`}
                           >
                             {reply && (
@@ -936,7 +951,7 @@ export function ChatPage() {
                                 className={`mt-2 flex w-full items-center gap-2 rounded-xl border p-2 text-left text-xs ${
                                   own
                                     ? 'border-white/20 bg-white/10 text-white hover:bg-white/15'
-                                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-white dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-300'
+                                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-white dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300'
                                 }`}
                               >
                                 <Paperclip size={14} />
@@ -959,7 +974,7 @@ export function ChatPage() {
                             <button
                               aria-label="Reply to message"
                               onClick={() => setReplyingTo(message)}
-                              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/70 hover:text-[#172b43]"
+                              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-900 dark:hover:bg-white/[0.08] dark:hover:text-white"
                             >
                               <Reply size={14} />
                             </button>
@@ -968,9 +983,9 @@ export function ChatPage() {
                                 key={reaction}
                                 aria-label={`React with ${reaction}`}
                                 onClick={() => void toggleReaction(message, reaction)}
-                                className={`rounded-lg px-1.5 py-1 text-xs hover:bg-slate-200/70 ${
+                                className={`rounded-lg px-1.5 py-1 text-xs hover:bg-slate-200/70 dark:hover:bg-white/[0.08] ${
                                   message.reactions.some((item) => item.user_id === profile?.id && item.reaction === reaction)
-                                    ? 'bg-indigo-50 ring-1 ring-indigo-200'
+                                    ? 'bg-indigo-50 ring-1 ring-indigo-200 dark:bg-indigo-950/60 dark:ring-indigo-800'
                                     : ''
                                 }`}
                               >
@@ -987,7 +1002,7 @@ export function ChatPage() {
                                 aria-label="Edit message"
                                 title="Edit message"
                                 onClick={() => beginEditMessage(message)}
-                                className="rounded-lg p-1.5 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600"
+                                className="rounded-lg p-1.5 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300"
                               >
                                 <Pencil size={14} />
                               </button>
@@ -996,7 +1011,7 @@ export function ChatPage() {
                               <button
                                 aria-label="Delete message"
                                 onClick={() => void deleteMessage(message)}
-                                className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15 dark:hover:text-rose-300"
                               >
                                 <Trash2 size={14} />
                               </button>
@@ -1017,7 +1032,7 @@ export function ChatPage() {
               </div>
 
               {/* Floating Modern Message Composer */}
-              <div className="shrink-0 border-t border-slate-200/80 bg-slate-50/40 p-3.5 sm:p-4 dark:border-slate-700 dark:bg-[#151f2d]">
+              <div className="shrink-0 border-t border-slate-200/80 bg-slate-50/40 p-3.5 sm:p-4 dark:border-white/[0.08] dark:bg-[#0E0E12]">
                 {editingMessage && (
                   <div className="mb-2.5 flex items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-medium text-indigo-700">
                     <span>Editing your message</span>
@@ -1029,7 +1044,7 @@ export function ChatPage() {
                 {replyingTo && (
                   <div className="mb-2.5 flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs">
                     <span className="min-w-0 truncate text-slate-600">
-                      <span className="font-semibold text-[#172b43]">
+                      <span className="font-semibold text-slate-900 dark:text-white">
                         Replying to {replyingTo.sender_id === profile?.id ? 'yourself' : replyingTo.sender?.full_name ?? 'team member'}:{' '}
                       </span>
                       {replyingTo.content}
@@ -1050,7 +1065,7 @@ export function ChatPage() {
                   </div>
                 )}
                 {showMentionPicker && (
-                  <div className="mb-2.5 flex max-h-32 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-sm dark:border-slate-700 dark:bg-[#182230]">
+                  <div className="mb-2.5 flex max-h-32 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-sm dark:border-white/[0.08] dark:bg-[#0A0A0D]">
                     {members
                       .filter((member) => member.user_id !== profile?.id)
                       .map((member) => (
@@ -1066,13 +1081,13 @@ export function ChatPage() {
                   </div>
                 )}
                 {showEmojiPicker && (
-                  <div className="mb-2.5 flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-white p-2 shadow-sm dark:border-slate-700 dark:bg-[#182230]">
+                  <div className="mb-2.5 flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-white p-2 shadow-sm dark:border-white/[0.08] dark:bg-[#0A0A0D]">
                     {composerEmojis.map((emoji) => (
                       <button
                         key={emoji}
                         type="button"
                         onClick={() => insertEmoji(emoji)}
-                        className="grid h-8 w-8 place-items-center rounded-lg text-base transition hover:bg-slate-100 dark:hover:bg-[#222f40]"
+                        className="grid h-8 w-8 place-items-center rounded-lg text-base transition hover:bg-slate-100 dark:hover:bg-white/[0.05]"
                       >
                         {emoji}
                       </button>
@@ -1082,7 +1097,7 @@ export function ChatPage() {
 
                 <form
                   onSubmit={(event) => void sendMessage(event)}
-                  className="flex items-end gap-2 rounded-2xl border border-slate-200/90 bg-white p-2 shadow-sm transition focus-within:border-indigo-300 focus-within:ring-2 focus-within:ring-indigo-500/15 dark:border-slate-700 dark:bg-[#182230]"
+                  className="flex items-end gap-2 rounded-2xl border border-slate-200/90 bg-white p-2 shadow-sm transition focus-within:border-indigo-300 focus-within:ring-2 focus-within:ring-indigo-500/15 dark:border-white/[0.08] dark:bg-[#0A0A0D]"
                 >
                   {!editingMessage && (
                     <div className="flex items-center gap-0.5 pb-0.5">
@@ -1096,7 +1111,7 @@ export function ChatPage() {
                         htmlFor="chat-file"
                         aria-label="Attach a file"
                         title="Attach a file"
-                        className="grid h-9 w-9 cursor-pointer place-items-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-indigo-600 dark:hover:bg-[#222f40]"
+                        className="grid h-9 w-9 cursor-pointer place-items-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-indigo-600 dark:hover:bg-white/[0.05]"
                       >
                         <Paperclip size={17} />
                       </label>
@@ -1108,7 +1123,7 @@ export function ChatPage() {
                           setShowEmojiPicker((current) => !current)
                           setShowMentionPicker(false)
                         }}
-                        className="grid h-9 w-9 place-items-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-indigo-600 dark:hover:bg-[#222f40]"
+                        className="grid h-9 w-9 place-items-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-indigo-600 dark:hover:bg-white/[0.05]"
                       >
                         <Smile size={17} />
                       </button>
@@ -1120,7 +1135,7 @@ export function ChatPage() {
                           setShowMentionPicker((current) => !current)
                           setShowEmojiPicker(false)
                         }}
-                        className="grid h-9 w-9 place-items-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-indigo-600 dark:hover:bg-[#222f40]"
+                        className="grid h-9 w-9 place-items-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-indigo-600 dark:hover:bg-white/[0.05]"
                       >
                         <AtSign size={16} />
                       </button>
@@ -1146,14 +1161,14 @@ export function ChatPage() {
                       }
                     }}
                     placeholder={editingMessage ? 'Edit your message…' : 'Write a message…'}
-                    className="max-h-32 min-h-10 flex-1 resize-y bg-transparent px-2 py-2 text-sm text-[#172b43] outline-none placeholder:text-slate-400 dark:text-slate-100"
+                    className="max-h-32 min-h-10 flex-1 resize-y bg-transparent px-2 py-2 text-sm text-slate-900 dark:text-white outline-none placeholder:text-slate-400 dark:text-white"
                   />
 
                   <button
                     type="submit"
                     disabled={busy || (!draft.trim() && !selectedFile)}
                     aria-label={editingMessage ? 'Save edited message' : 'Send message'}
-                    className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#0F172A] px-3.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#172b43] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                    className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#0F172A] px-3.5 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-white dark:text-[#050507] dark:hover:bg-slate-200"
                   >
                     {busy ? <LoaderCircle size={15} className="animate-spin" /> : <Send size={15} />}
                     <span className="hidden sm:inline">{editingMessage ? 'Save' : 'Send'}</span>
@@ -1168,14 +1183,14 @@ export function ChatPage() {
               <span className="grid h-16 w-16 place-items-center rounded-2xl border border-indigo-100 bg-indigo-50 text-indigo-600 dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-300">
                 <MessageCircle size={27} />
               </span>
-              <h2 className="mt-5 text-lg font-bold text-[#172b43] dark:text-slate-100">Your team, in sync</h2>
+              <h2 className="mt-5 text-lg font-bold text-slate-900 dark:text-white">Your team, in sync</h2>
               <p className="mt-2 max-w-md text-sm leading-6 text-slate-500 dark:text-slate-400">
                 Select a conversation or start a private message with a teammate. Project channels are visible to their members only.
               </p>
               <button
                 type="button"
                 onClick={() => void openNewChat()}
-                className="mt-5 inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#0F172A] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#172b43] dark:bg-indigo-600"
+                className="mt-5 inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#0F172A] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 dark:bg-white dark:text-[#050507] dark:hover:bg-slate-200"
               >
                 <Plus size={16} /> New conversation
               </button>
@@ -1188,11 +1203,15 @@ export function ChatPage() {
       {newChatOpen && (
         <Modal title="Start a conversation" onClose={() => setNewChatOpen(false)}>
           <form className="space-y-4" onSubmit={(event) => void createConversation(event)}>
-            <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
+            <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1 dark:bg-[#0E0E12]">
               <button
                 type="button"
                 onClick={() => setNewChatType('direct')}
-                className={`rounded-lg px-3 py-2 text-sm font-semibold ${newChatType === 'direct' ? 'bg-white text-brand shadow-sm' : 'text-slate-500'}`}
+                className={`rounded-lg px-3 py-2 text-sm font-semibold ${
+                  newChatType === 'direct'
+                    ? 'bg-white text-brand shadow-sm dark:bg-white/[0.08] dark:text-white'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
               >
                 Direct message
               </button>
@@ -1201,7 +1220,9 @@ export function ChatPage() {
                 onClick={() => setNewChatType('project')}
                 disabled={!canManageProjects}
                 className={`rounded-lg px-3 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${
-                  newChatType === 'project' ? 'bg-white text-brand shadow-sm' : 'text-slate-500'
+                  newChatType === 'project'
+                    ? 'bg-white text-brand shadow-sm dark:bg-white/[0.08] dark:text-white'
+                    : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 Project group
@@ -1307,7 +1328,7 @@ export function ChatPage() {
                       <button
                         onClick={() => void manageMember(member.user_id, false)}
                         aria-label={`Remove ${member.full_name}`}
-                        className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15 dark:hover:text-rose-300"
                       >
                         <X size={14} />
                       </button>

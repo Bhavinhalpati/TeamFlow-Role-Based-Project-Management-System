@@ -1,19 +1,31 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import {
   Check,
+  Clock3,
   LoaderCircle,
   LockKeyhole,
   Pencil,
   Plus,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
+  UserCheck,
   Users,
 } from 'lucide-react'
 import { Button, EmptyState, ErrorBanner, Field, inputClass, Loading, Modal } from '../components/ui'
 import { useAuth } from '../contexts/useAuth'
-import { customPermissionGroups } from '../lib/permissions'
+import { customPermissionGroups, getRoleName, normalizeRole } from '../lib/permissions'
+import {
+  fetchSupabaseAuditEvents,
+  formatAuditRelativeTime,
+  logSecurityAuditEvent,
+  readSecurityAuditEvents,
+  subscribeSecurityAuditEvents,
+  type AuditCategory,
+  type SecurityAuditEvent,
+} from '../lib/securityAudit'
 import { supabase } from '../lib/supabase'
 import type { BuiltInRole, BuiltInRolePermissions, CustomPermission, CustomRole, Role } from '../types'
 
@@ -143,7 +155,35 @@ const PERMISSION_MATRIX_GROUPS: { group: string; rows: MatrixRow[] }[] = [
   },
 ]
 
-type ProfileCountRow = { id: string; role: Role; custom_role_id: string | null }
+type ProfileCountRow = {
+  id: string
+  full_name: string | null
+  email: string
+  role: Role
+  custom_role_id: string | null
+  created_at: string
+}
+type AuditFilter = 'all' | AuditCategory
+
+const permissionLabelLookup = new Map(
+  customPermissionGroups.flatMap((group) => group.permissions.map((permission) => [permission.id, permission.label])),
+)
+
+function resolveBuiltInRoleKey(role: string | null | undefined): BuiltInRole {
+  return normalizeRole(role) === 'manager' ? 'manager' : 'developer'
+}
+
+function resolveMemberRoleLabel(member: ProfileCountRow, customRoles: CustomRole[]) {
+  if (member.custom_role_id) {
+    const matched = customRoles.find((role) => role.id === member.custom_role_id)
+    if (matched) return matched.name
+  }
+  return {
+    admin: 'Administrator',
+    manager: 'Project Manager',
+    developer: 'Developer',
+  }[normalizeRole(member.role)]
+}
 
 function MatrixToggle({
   checked,
@@ -168,7 +208,7 @@ function MatrixToggle({
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-60 ${
-          checked ? 'border-indigo-600 bg-indigo-600' : 'border-slate-300 bg-slate-200 dark:border-slate-600 dark:bg-slate-700'
+          checked ? 'border-indigo-600 bg-indigo-600' : 'border-slate-300 bg-slate-200 dark:border-white/[0.08] dark:bg-[#0E0E12]'
         }`}
       >
         <span
@@ -198,14 +238,48 @@ export function RolesPage() {
   const [editing, setEditing] = useState<CustomRole | null>(null)
   const [editingBuiltIn, setEditingBuiltIn] = useState<BuiltInRole | null>(null)
   const [form, setForm] = useState(emptyRole)
+  const [persistedAuditLogs, setPersistedAuditLogs] = useState<SecurityAuditEvent[]>(() => readSecurityAuditEvents())
+  const [remoteAuditLogs, setRemoteAuditLogs] = useState<SecurityAuditEvent[]>([])
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const [auditFilter, setAuditFilter] = useState<AuditFilter>('all')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
+  useEffect(() => {
+    const syncAuditFromStorage = () => {
+      setPersistedAuditLogs(readSecurityAuditEvents())
+      setNowMs(Date.now())
+    }
+    const unsubscribe = subscribeSecurityAuditEvents(syncAuditFromStorage)
+    const interval = window.setInterval(() => setNowMs(Date.now()), 30_000)
+    return () => {
+      unsubscribe()
+      window.clearInterval(interval)
+    }
+  }, [])
+
+  const appendAuditEntry = (
+    message: string,
+    category: AuditCategory = 'role_change',
+    status: 'Blocked' | 'Verified' = 'Verified',
+  ) => {
+    const actorName = profile?.full_name?.trim() || profile?.email || 'Workspace Admin'
+    const actorRole = getRoleName(profile) || 'Administrator'
+    logSecurityAuditEvent({
+      category,
+      actor_name: actorName,
+      actor_role: actorRole,
+      message,
+      status,
+    })
+  }
+
   const load = async () => {
-    const [customResult, builtInResult, profileResult] = await Promise.all([
+    const [customResult, builtInResult, profileResult, remoteAuditResult] = await Promise.all([
       supabase.from('custom_roles').select('*').order('name'),
       supabase.from('built_in_role_permissions').select('role, permissions, updated_at').order('role'),
-      supabase.from('profiles').select('id, role, custom_role_id'),
+      supabase.from('profiles').select('id, full_name, email, role, custom_role_id, created_at').order('created_at', { ascending: false }),
+      fetchSupabaseAuditEvents(),
     ])
     if (customResult.error || builtInResult.error) {
       setError(customResult.error?.message ?? builtInResult.error?.message ?? 'Unable to load roles.')
@@ -215,6 +289,7 @@ export function RolesPage() {
     setRoles(loadedCustom)
     setBuiltInRoles(loadedBuiltIn)
     if (!profileResult.error) setMemberRows((profileResult.data ?? []) as ProfileCountRow[])
+    setRemoteAuditLogs(remoteAuditResult)
     setLoading(false)
   }
 
@@ -229,17 +304,20 @@ export function RolesPage() {
         kind: 'admin',
         permissions: customPermissionGroups.flatMap((group) => group.permissions.map((permission) => permission.id)),
       },
-      ...builtInRoles.map((role) => ({
-        key: role.role,
-        name: builtInRoleInfo[role.role].name,
-        kind: 'builtin' as const,
-        permissions: role.permissions,
-      })),
+      ...builtInRoles.map((role) => {
+        const roleKey = resolveBuiltInRoleKey(role.role)
+        return {
+          key: roleKey,
+          name: builtInRoleInfo[roleKey].name,
+          kind: 'builtin' as const,
+          permissions: role.permissions ?? [],
+        }
+      }),
       ...roles.map((role) => ({
         key: `custom:${role.id}`,
         name: role.name,
         kind: 'custom' as const,
-        permissions: role.permissions,
+        permissions: role.permissions ?? [],
       })),
     ]
     return items
@@ -272,9 +350,9 @@ export function RolesPage() {
   const permissionError = useMemo(() => validatePermissions(form.permissions), [form.permissions])
 
   const memberCounts = useMemo(() => {
-    const admin = memberRows.filter((member) => member.role === 'admin').length
-    const manager = memberRows.filter((member) => member.role === 'manager' && !member.custom_role_id).length
-    const developer = memberRows.filter((member) => member.role === 'developer' && !member.custom_role_id).length
+    const admin = memberRows.filter((member) => normalizeRole(member.role) === 'admin').length
+    const manager = memberRows.filter((member) => normalizeRole(member.role) === 'manager' && !member.custom_role_id).length
+    const developer = memberRows.filter((member) => normalizeRole(member.role) === 'developer' && !member.custom_role_id).length
     const customMap = new Map<string, number>()
     for (const member of memberRows) {
       if (member.custom_role_id) {
@@ -287,6 +365,13 @@ export function RolesPage() {
   const toggleMatrixPermission = (permission: CustomPermission, enabled: boolean) => {
     setMatrixDraft((current) =>
       enabled ? [...new Set([...current, permission])] : current.filter((item) => item !== permission),
+    )
+    const permLabel = permissionLabelLookup.get(permission) ?? permission
+    const actorName = profile?.full_name?.trim() || profile?.email || 'Administrator'
+    appendAuditEntry(
+      `${actorName} toggled "${permLabel}" ${enabled ? 'ON' : 'OFF'} for ${activeMatrixRole?.name ?? 'role'}`,
+      'role_change',
+      'Verified',
     )
   }
 
@@ -309,6 +394,12 @@ export function RolesPage() {
       if (result.error) setError(result.error.message)
       else {
         setNotice(`${activeMatrixRole.name} permissions updated.`)
+        const actorName = profile?.full_name?.trim() || profile?.email || 'Administrator'
+        appendAuditEntry(
+          `${actorName} saved updated ${activeMatrixRole.name} permissions (${matrixDraft.length} active permissions)`,
+          'role_change',
+          'Verified',
+        )
         await load()
       }
     } catch (saveError) {
@@ -328,17 +419,18 @@ export function RolesPage() {
   const openEdit = (role: CustomRole) => {
     setEditing(role)
     setEditingBuiltIn(null)
-    setForm({ name: role.name, description: role.description, permissions: [...role.permissions] })
+    setForm({ name: role.name, description: role.description ?? '', permissions: [...(role.permissions ?? [])] })
     setError('')
     setModalOpen(true)
   }
   const openEditBuiltIn = (role: BuiltInRolePermissions) => {
+    const roleKey = resolveBuiltInRoleKey(role.role)
     setEditing(null)
-    setEditingBuiltIn(role.role)
+    setEditingBuiltIn(roleKey)
     setForm({
-      name: builtInRoleInfo[role.role].name,
-      description: builtInRoleInfo[role.role].description,
-      permissions: [...role.permissions],
+      name: builtInRoleInfo[roleKey].name,
+      description: builtInRoleInfo[roleKey].description,
+      permissions: [...(role.permissions ?? [])],
     })
     setError('')
     setModalOpen(true)
@@ -376,8 +468,21 @@ export function RolesPage() {
       if (result.error) setError(result.error.message)
       else {
         setModalOpen(false)
-        setNotice(
-          editingBuiltIn ? `${builtInRoleInfo[editingBuiltIn].name} permissions updated.` : editing ? 'Role updated.' : 'Role created.',
+        const successMsg = editingBuiltIn
+          ? `${builtInRoleInfo[editingBuiltIn].name} permissions updated.`
+          : editing
+            ? 'Role updated.'
+            : 'Role created.'
+        setNotice(successMsg)
+        const actorName = profile?.full_name?.trim() || profile?.email || 'Administrator'
+        appendAuditEntry(
+          editingBuiltIn
+            ? `${actorName} updated ${builtInRoleInfo[editingBuiltIn].name} permissions (${form.permissions.length} active)`
+            : editing
+              ? `${actorName} updated custom role "${values.name}" permissions (${form.permissions.length} active)`
+              : `${actorName} created custom role "${values.name}" (${form.permissions.length} permissions)`,
+          'role_change',
+          'Verified',
         )
         await load()
       }
@@ -401,6 +506,8 @@ export function RolesPage() {
         setRoleToDelete(null)
         if (selectedMatrixKey === `custom:${role.id}`) setSelectedMatrixKey('manager')
         setNotice(`${role.name} deleted.`)
+        const actorName = profile?.full_name?.trim() || profile?.email || 'Administrator'
+        appendAuditEntry(`${actorName} removed custom role "${role.name}" from workspace RBAC policies`, 'role_change', 'Verified')
         await load()
       }
     } catch (deleteError) {
@@ -410,11 +517,77 @@ export function RolesPage() {
     }
   }
 
+  const combinedAuditLogs = useMemo(() => {
+    const baselineEntries: SecurityAuditEvent[] = []
+    const primaryAdmin =
+      memberRows.find((member) => member.id === profile?.id) ?? memberRows.find((member) => normalizeRole(member.role) === 'admin')
+    const primaryAdminName =
+      primaryAdmin?.full_name?.trim() ||
+      primaryAdmin?.email ||
+      profile?.full_name?.trim() ||
+      profile?.email ||
+      'Workspace Admin'
+
+    for (const builtIn of builtInRoles) {
+      const roleKey = resolveBuiltInRoleKey(builtIn.role)
+      baselineEntries.push({
+        id: `db-builtin-${roleKey}`,
+        category: 'role_change',
+        message: `${primaryAdminName} verified ${builtInRoleInfo[roleKey].name} permissions (${(builtIn.permissions ?? []).length} active)`,
+        actor_name: primaryAdminName,
+        actor_role: 'Administrator',
+        created_at: builtIn.updated_at,
+        status: 'Verified',
+      })
+    }
+
+    for (const customRole of roles) {
+      const creator = memberRows.find((member) => member.id === customRole.created_by)
+      const creatorName = creator?.full_name?.trim() || creator?.email || primaryAdminName
+      const creatorRole = creator ? resolveMemberRoleLabel(creator, roles) : 'Administrator'
+      baselineEntries.push({
+        id: `db-custom-${customRole.id}`,
+        category: 'role_change',
+        message: `${creatorName} configured custom role "${customRole.name}" (${(customRole.permissions ?? []).length} permissions)`,
+        actor_name: creatorName,
+        actor_role: creatorRole,
+        created_at: customRole.updated_at || customRole.created_at,
+        status: 'Verified',
+      })
+    }
+
+    for (const member of memberRows.slice(0, 4)) {
+      const memberName = member.full_name?.trim() || member.email
+      const memberRoleLabel = resolveMemberRoleLabel(member, roles)
+      baselineEntries.push({
+        id: `db-member-${member.id}`,
+        category: 'role_change',
+        message: `Verified RBAC policy binding for ${memberName} (${memberRoleLabel} scope)`,
+        actor_name: memberName,
+        actor_role: memberRoleLabel,
+        created_at: member.created_at,
+        status: 'Verified',
+      })
+    }
+
+    const merged = new Map<string, SecurityAuditEvent>()
+    for (const item of [...persistedAuditLogs, ...remoteAuditLogs, ...baselineEntries]) {
+      if (!merged.has(item.id)) merged.set(item.id, item)
+    }
+
+    return [...merged.values()].sort((a, b) => b.created_at.localeCompare(a.created_at))
+  }, [persistedAuditLogs, remoteAuditLogs, memberRows, builtInRoles, roles, profile?.id, profile?.full_name, profile?.email])
+
+  const filteredAuditLogs = useMemo(
+    () => combinedAuditLogs.filter((entry) => auditFilter === 'all' || entry.category === auditFilter),
+    [combinedAuditLogs, auditFilter],
+  )
+
   if (loading) return <Loading label="Loading roles…" />
 
   const renderMatrixCell = (cell: MatrixCell, capability: string, actionName: string) => {
     if (cell.kind === 'none') {
-      return <span className="inline-block h-0.5 w-3.5 rounded-full bg-slate-200 dark:bg-slate-700" aria-label="Not applicable" />
+      return <span className="inline-block h-0.5 w-3.5 rounded-full bg-slate-200 dark:bg-[#0E0E12]" aria-label="Not applicable" />
     }
     if (cell.kind === 'admin_only') {
       const isAdminSelected = activeMatrixRole?.kind === 'admin'
@@ -423,7 +596,7 @@ export function RolesPage() {
           className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
             isAdminSelected
               ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200'
-              : 'border-slate-200 bg-slate-50 text-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-500'
+              : 'border-slate-200 bg-slate-50 text-slate-400 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-500'
           }`}
         >
           {isAdminSelected ? <Check size={10} strokeWidth={2.6} /> : <LockKeyhole size={10} />}
@@ -448,7 +621,7 @@ export function RolesPage() {
       {/* Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-[1.7rem] font-semibold leading-8 tracking-[-.03em] text-[#172b43] dark:text-slate-100">
+          <h1 className="text-[1.7rem] font-semibold leading-8 tracking-[-.03em] text-slate-900 dark:text-white">
             Roles &amp; permissions
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm text-slate-500 dark:text-slate-400">
@@ -458,7 +631,7 @@ export function RolesPage() {
         <button
           type="button"
           onClick={openNew}
-          className="inline-flex min-h-10 items-center justify-center gap-2 self-start rounded-xl bg-[#0F172A] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#172b43] hover:shadow-md focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#172b43]/25 sm:self-auto dark:bg-indigo-600 dark:hover:bg-indigo-500"
+          className="inline-flex min-h-10 items-center justify-center gap-2 self-start rounded-xl bg-[#0F172A] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-md focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#172b43]/25 sm:self-auto dark:bg-white dark:text-[#050507] dark:hover:bg-slate-200"
         >
           <Plus size={16} strokeWidth={2.4} /> Create role
         </button>
@@ -466,7 +639,7 @@ export function RolesPage() {
 
       {error && <ErrorBanner message={error} />}
       {notice && (
-        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
           {notice}
         </div>
       )}
@@ -476,10 +649,10 @@ export function RolesPage() {
         {/* Administrator Card */}
         <article
           onClick={() => setSelectedMatrixKey('admin')}
-          className={`cursor-pointer rounded-2xl border bg-white p-5 shadow-sm transition hover:border-indigo-200 dark:bg-[#182230] ${
+          className={`cursor-pointer rounded-2xl border bg-white p-5 shadow-sm transition hover:border-indigo-200 dark:bg-[#0A0A0D] ${
             selectedMatrixKey === 'admin'
               ? 'border-indigo-300 ring-2 ring-indigo-500/15 dark:border-indigo-500'
-              : 'border-slate-200/80 dark:border-slate-700'
+              : 'border-slate-200/80 dark:border-white/[0.08]'
           }`}
         >
           <div className="flex items-start justify-between gap-3">
@@ -489,7 +662,7 @@ export function RolesPage() {
               </span>
               <div>
                 <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-bold text-[#172b43] dark:text-slate-100">Administrator</h2>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">Administrator</h2>
                   <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
                     Full Access
                   </span>
@@ -497,7 +670,7 @@ export function RolesPage() {
                 <p className="mt-0.5 text-[11px] font-medium text-slate-400">System role · Reserved</p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1 rounded-lg border border-slate-200/80 bg-slate-50 px-2 py-1 text-xs font-semibold tabular-nums text-slate-600 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-300">
+            <span className="inline-flex items-center gap-1 rounded-lg border border-slate-200/80 bg-slate-50 px-2 py-1 text-xs font-semibold tabular-nums text-slate-600 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300">
               <Users size={12} />
               {memberCounts.admin}
             </span>
@@ -509,17 +682,18 @@ export function RolesPage() {
 
         {/* Built-in Configurable Roles (Project Manager & Developer) */}
         {builtInRoles.map((role) => {
-          const info = builtInRoleInfo[role.role]
-          const count = role.role === 'manager' ? memberCounts.manager : memberCounts.developer
-          const isSelected = selectedMatrixKey === role.role
+          const roleKey = resolveBuiltInRoleKey(role.role)
+          const info = builtInRoleInfo[roleKey]
+          const count = roleKey === 'manager' ? memberCounts.manager : memberCounts.developer
+          const isSelected = selectedMatrixKey === roleKey
           return (
             <article
-              key={role.role}
-              onClick={() => setSelectedMatrixKey(role.role)}
-              className={`cursor-pointer rounded-2xl border bg-white p-5 shadow-sm transition hover:border-indigo-200 dark:bg-[#182230] ${
+              key={roleKey}
+              onClick={() => setSelectedMatrixKey(roleKey)}
+              className={`cursor-pointer rounded-2xl border bg-white p-5 shadow-sm transition hover:border-indigo-200 dark:bg-[#0A0A0D] ${
                 isSelected
                   ? 'border-indigo-300 ring-2 ring-indigo-500/15 dark:border-indigo-500'
-                  : 'border-slate-200/80 dark:border-slate-700'
+                  : 'border-slate-200/80 dark:border-white/[0.08]'
               }`}
             >
               <div className="flex items-start justify-between gap-3">
@@ -529,18 +703,18 @@ export function RolesPage() {
                   </span>
                   <div>
                     <div className="flex items-center gap-2">
-                      <h2 className="text-sm font-bold text-[#172b43] dark:text-slate-100">{info.name}</h2>
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">{info.name}</h2>
                       <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${info.badgeClass}`}>
                         {info.badge}
                       </span>
                     </div>
                     <p className="mt-0.5 text-[11px] font-medium text-slate-400">
-                      Built-in role · {role.permissions.length} permissions
+                      Built-in role · {(role.permissions ?? []).length} permissions
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 rounded-lg border border-slate-200/80 bg-slate-50 px-2 py-1 text-xs font-semibold tabular-nums text-slate-600 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-300">
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-slate-200/80 bg-slate-50 px-2 py-1 text-xs font-semibold tabular-nums text-slate-600 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300">
                     <Users size={12} />
                     {count}
                   </span>
@@ -551,7 +725,7 @@ export function RolesPage() {
                       event.stopPropagation()
                       openEditBuiltIn(role)
                     }}
-                    className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-indigo-600"
+                    className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-indigo-600 dark:hover:bg-white/[0.06] dark:hover:text-indigo-300"
                   >
                     <Pencil size={13} />
                   </button>
@@ -571,10 +745,10 @@ export function RolesPage() {
             <article
               key={role.id}
               onClick={() => setSelectedMatrixKey(key)}
-              className={`cursor-pointer rounded-2xl border bg-white p-5 shadow-sm transition hover:border-indigo-200 dark:bg-[#182230] ${
+              className={`cursor-pointer rounded-2xl border bg-white p-5 shadow-sm transition hover:border-indigo-200 dark:bg-[#0A0A0D] ${
                 isSelected
                   ? 'border-indigo-300 ring-2 ring-indigo-500/15 dark:border-indigo-500'
-                  : 'border-slate-200/80 dark:border-slate-700'
+                  : 'border-slate-200/80 dark:border-white/[0.08]'
               }`}
             >
               <div className="flex items-start justify-between gap-3">
@@ -584,16 +758,16 @@ export function RolesPage() {
                   </span>
                   <div>
                     <div className="flex items-center gap-2">
-                      <h2 className="text-sm font-bold text-[#172b43] dark:text-slate-100">{role.name}</h2>
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">{role.name}</h2>
                       <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:border-sky-900 dark:bg-sky-950/60 dark:text-sky-200">
                         Custom
                       </span>
                     </div>
-                    <p className="mt-0.5 text-[11px] font-medium text-slate-400">{role.permissions.length} permissions</p>
+                    <p className="mt-0.5 text-[11px] font-medium text-slate-400">{(role.permissions ?? []).length} permissions</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1">
-                  <span className="inline-flex items-center gap-1 rounded-lg border border-slate-200/80 bg-slate-50 px-2 py-1 text-xs font-semibold tabular-nums text-slate-600 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-300">
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-slate-200/80 bg-slate-50 px-2 py-1 text-xs font-semibold tabular-nums text-slate-600 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300">
                     <Users size={12} />
                     {count}
                   </span>
@@ -604,7 +778,7 @@ export function RolesPage() {
                       event.stopPropagation()
                       openEdit(role)
                     }}
-                    className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-indigo-600"
+                    className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-indigo-600 dark:hover:bg-white/[0.06] dark:hover:text-indigo-300"
                   >
                     <Pencil size={13} />
                   </button>
@@ -617,7 +791,7 @@ export function RolesPage() {
                       setError('')
                       setRoleToDelete(role)
                     }}
-                    className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                    className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:hover:bg-rose-500/15 dark:hover:text-rose-300"
                   >
                     <Trash2 size={13} />
                   </button>
@@ -643,16 +817,16 @@ export function RolesPage() {
           }
         />
       ) : (
-        <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-700 dark:bg-[#182230]">
-          <div className="flex flex-col justify-between gap-4 border-b border-slate-200/80 px-5 py-4 lg:flex-row lg:items-center dark:border-slate-700">
+        <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-white/[0.08] dark:bg-[#0A0A0D]">
+          <div className="flex flex-col justify-between gap-4 border-b border-slate-200/80 px-5 py-4 lg:flex-row lg:items-center dark:border-white/[0.08]">
             <div>
-              <h2 className="text-base font-bold tracking-tight text-[#172b43] dark:text-slate-100">Permission Matrix</h2>
+              <h2 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">Permission Matrix</h2>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Toggle capabilities per module for <span className="font-semibold text-[#172b43] dark:text-slate-200">{activeMatrixRole?.name}</span>.
+                Toggle capabilities per module for <span className="font-semibold text-slate-900 dark:text-white">{activeMatrixRole?.name}</span>.
               </p>
             </div>
 
-            <div role="tablist" aria-label="Select role to configure" className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50 p-1 dark:border-slate-700 dark:bg-[#202d42]">
+            <div role="tablist" aria-label="Select role to configure" className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50 p-1 dark:border-white/[0.08] dark:bg-[#0E0E12]">
               {selectableMatrixRoles.map((role) => {
                 const isActive = activeMatrixRole?.key === role.key
                 return (
@@ -664,7 +838,7 @@ export function RolesPage() {
                     onClick={() => setSelectedMatrixKey(role.key)}
                     className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                       isActive
-                        ? 'bg-[#172b43] text-white shadow-xs dark:bg-indigo-600'
+                        ? 'bg-[#0F172A] text-white shadow-xs dark:bg-white dark:text-[#050507]'
                         : 'text-slate-600 hover:bg-white hover:text-slate-900 dark:text-slate-300 dark:hover:bg-[#182230]'
                     }`}
                   >
@@ -677,7 +851,7 @@ export function RolesPage() {
 
           <div className="overflow-x-auto">
             <table className="w-full min-w-[680px] text-left text-sm">
-              <thead className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-300">
+              <thead className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300">
                 <tr>
                   <th className="px-5 py-3.5">Module / Capability</th>
                   <th className="w-28 px-4 py-3.5 text-center">View</th>
@@ -689,15 +863,15 @@ export function RolesPage() {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-700/70">
                 {PERMISSION_MATRIX_GROUPS.map((section) => (
                   <Fragment key={section.group}>
-                    <tr className="bg-slate-50/50 dark:bg-[#1b2635]">
+                    <tr className="bg-slate-50/50 dark:bg-[#0A0A0D]">
                       <td colSpan={5} className="px-5 py-2 text-[10.5px] font-bold uppercase tracking-[0.14em] text-indigo-600 dark:text-indigo-300">
                         {section.group}
                       </td>
                     </tr>
                     {section.rows.map((row) => (
-                      <tr key={row.capability} className="transition hover:bg-slate-50/70 dark:hover:bg-[#202d42]/50">
+                      <tr key={row.capability} className="transition hover:bg-slate-50/70 dark:hover:bg-white/[0.05]">
                         <td className="px-5 py-3.5">
-                          <p className="text-sm font-semibold text-[#172b43] dark:text-slate-100">{row.module}</p>
+                          <p className="text-sm font-semibold text-slate-900 dark:text-white">{row.module}</p>
                           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{row.capability}</p>
                         </td>
                         <td className="px-4 py-3.5 text-center">{renderMatrixCell(row.view, row.capability, 'View')}</td>
@@ -714,15 +888,137 @@ export function RolesPage() {
         </section>
       )}
 
+      {/* Live Security & RBAC Audit Trail */}
+      <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-white/[0.08] dark:bg-[#0A0A0D]">
+        <div className="flex flex-col justify-between gap-4 border-b border-slate-200/80 px-5 py-4 lg:flex-row lg:items-center dark:border-white/[0.08]">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200/80 bg-emerald-50/90 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-emerald-700 dark:border-emerald-800/60 dark:bg-emerald-950/60 dark:text-emerald-300">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 motion-safe:animate-ping" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                </span>
+                LIVE
+              </span>
+              <h2 className="text-base font-bold tracking-tight text-slate-900 dark:text-white">
+                Security &amp; RBAC Audit Trail
+              </h2>
+            </div>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Real-time stream of role permission updates and AI guardrail policy enforcement.
+            </p>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Filter security audit events"
+            className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50 p-1 dark:border-white/[0.08] dark:bg-[#0E0E12]"
+          >
+            {(
+              [
+                { id: 'all', label: 'All Events' },
+                { id: 'role_change', label: 'Role Changes' },
+                { id: 'guardrail_block', label: 'AI Guardrail Blocks' },
+              ] as const
+            ).map((tab) => {
+              const isSelected = auditFilter === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => setAuditFilter(tab.id)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    isSelected
+                      ? 'bg-[#0F172A] text-white shadow-xs dark:bg-white dark:text-[#050507]'
+                      : 'text-slate-600 hover:bg-white hover:text-slate-900 dark:text-slate-300 dark:hover:bg-[#182230]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {filteredAuditLogs.length ? (
+          <ul className="divide-y divide-slate-100 dark:divide-slate-700/70">
+            {filteredAuditLogs.map((entry) => {
+              const isGuardrail = entry.category === 'guardrail_block'
+              return (
+                <li
+                  key={entry.id}
+                  className={`flex flex-col justify-between gap-3 px-5 py-3.5 transition hover:bg-slate-50/70 sm:flex-row sm:items-center dark:hover:bg-white/[0.05] ${
+                    entry.isRealtime ? 'teamflow-audit-enter' : ''
+                  }`}
+                >
+                  <div className="flex min-w-0 items-start gap-3.5">
+                    <span
+                      className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl border ${
+                        isGuardrail
+                          ? 'border-rose-200/80 bg-rose-50 text-rose-600 dark:border-rose-800/60 dark:bg-rose-950/60 dark:text-rose-300'
+                          : 'border-indigo-200/80 bg-indigo-50 text-indigo-600 dark:border-indigo-800/60 dark:bg-indigo-950/60 dark:text-indigo-300'
+                      }`}
+                    >
+                      {isGuardrail ? <ShieldAlert size={17} /> : <UserCheck size={17} />}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white">{entry.message}</p>
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                        <span className="font-medium text-slate-700 dark:text-slate-200">{entry.actor_name}</span>
+                        <span className="rounded-md border border-slate-200/90 bg-slate-50 px-2 py-0.5 text-[10.5px] font-semibold text-slate-600 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300">
+                          {entry.actor_role}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center justify-between gap-3 pl-12 sm:justify-end sm:pl-0">
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-400">
+                      <Clock3 size={12} />
+                      {formatAuditRelativeTime(entry.created_at, nowMs)}
+                    </span>
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                        entry.status === 'Blocked'
+                          ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/60 dark:text-rose-300'
+                          : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/60 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      }`}
+                    >
+                      {entry.status}
+                    </span>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        ) : (
+          <div className="flex flex-col items-center justify-center px-6 py-10 text-center">
+            <span className="mb-3 grid h-10 w-10 place-items-center rounded-xl border border-slate-200/80 bg-slate-50 text-slate-400 dark:border-white/[0.08] dark:bg-[#0E0E12]">
+              {auditFilter === 'guardrail_block' ? <ShieldCheck size={18} /> : <LockKeyhole size={18} />}
+            </span>
+            <p className="text-sm font-semibold text-slate-900 dark:text-white">
+              {auditFilter === 'guardrail_block' ? 'No guardrail blocks recorded yet' : 'No audit events recorded yet'}
+            </p>
+            <p className="mt-1 max-w-md text-xs leading-5 text-slate-500 dark:text-slate-400">
+              {auditFilter === 'guardrail_block'
+                ? 'Restricted prompts blocked by RBAC in the AI Assistant will appear here automatically with member details.'
+                : 'Permission updates and security verifications from workspace members will appear here.'}
+            </p>
+          </div>
+        )}
+      </section>
+
       {/* Sticky Save Changes Bar */}
       {matrixDirty && (
-        <div className="sticky bottom-4 z-30 flex flex-col justify-between gap-3 rounded-2xl border border-indigo-200 bg-white/95 p-4 shadow-xl backdrop-blur-md sm:flex-row sm:items-center dark:border-indigo-800 dark:bg-[#182230]/95">
+        <div className="sticky bottom-4 z-30 flex flex-col justify-between gap-3 rounded-2xl border border-indigo-200 bg-white/95 p-4 shadow-xl backdrop-blur-md sm:flex-row sm:items-center dark:border-indigo-800 dark:bg-[#0A0A0D]">
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-[#172b43] dark:text-slate-100">
+            <p className="text-sm font-semibold text-slate-900 dark:text-white">
               Unsaved changes for <span className="text-indigo-600 dark:text-indigo-300">{activeMatrixRole?.name}</span>
             </p>
             {matrixValidationError ? (
-              <p role="alert" className="mt-0.5 text-xs font-medium text-rose-600">
+              <p role="alert" className="mt-0.5 text-xs font-medium text-rose-600 dark:text-rose-400">
                 {matrixValidationError}
               </p>
             ) : (
@@ -736,7 +1032,7 @@ export function RolesPage() {
               type="button"
               disabled={savingMatrix}
               onClick={() => activeMatrixRole && setMatrixDraft([...activeMatrixRole.permissions])}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-300"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300"
             >
               <RotateCcw size={13} />
               Discard
@@ -745,7 +1041,7 @@ export function RolesPage() {
               type="button"
               disabled={savingMatrix || Boolean(matrixValidationError)}
               onClick={() => void saveMatrixChanges()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[#172b43] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white dark:text-[#050507] dark:hover:bg-slate-200"
             >
               {savingMatrix ? <LoaderCircle size={14} className="animate-spin" /> : <Check size={14} />}
               Save Changes

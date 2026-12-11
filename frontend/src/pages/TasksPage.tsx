@@ -15,7 +15,7 @@ import {
 import { useSearchParams } from 'react-router-dom'
 import { Button, EmptyState, ErrorBanner, Field, inputClass, Loading, Modal, StatusPill } from '../components/ui'
 import { useAuth } from '../contexts/useAuth'
-import { hasPermission } from '../lib/permissions'
+import { hasPermission, normalizeRole } from '../lib/permissions'
 import { supabase } from '../lib/supabase'
 import type { CustomRole, Priority, Profile, Project, Task, TaskStatus } from '../types'
 
@@ -41,10 +41,20 @@ type TaskComment = {
   id: string
   comment: string
   created_at: string
-  author?: { full_name: string }[]
+  author?: { full_name: string }[] | { full_name: string } | null
   mentions?: { mentioned_user_id: string }[]
 }
 type MentionCandidate = { user_id: string; full_name: string }
+
+function getCommentAuthorName(author: TaskComment['author']) {
+  if (!author) return 'Team member'
+  return (Array.isArray(author) ? author[0]?.full_name : author.full_name) ?? 'Team member'
+}
+
+function formatDueDate(value: string) {
+  const parsed = new Date(value.includes('T') ? value : `${value}T00:00:00`)
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
 
 function TaskPriorityBadge({ priority }: { priority: Priority }) {
   const styles: Record<Priority, { label: string; className: string }> = {
@@ -62,7 +72,7 @@ function TaskPriorityBadge({ priority }: { priority: Priority }) {
     },
     low: {
       label: 'Low',
-      className: 'border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
+      className: 'border-slate-200 bg-slate-100 text-slate-600 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300',
     },
   }
   const { label, className } = styles[priority] ?? styles.medium
@@ -388,7 +398,7 @@ export function TasksPage() {
       {/* Header + Segmented View Switcher */}
       <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
         <div>
-          <h1 className="text-[1.7rem] font-semibold leading-8 tracking-[-.03em] text-[#172b43] dark:text-slate-100">
+          <h1 className="text-[1.7rem] font-semibold leading-8 tracking-[-.03em] text-slate-900 dark:text-white">
             Tasks
           </h1>
           <p className="mt-1.5 max-w-xl text-sm leading-6 text-slate-500 dark:text-slate-400">
@@ -400,7 +410,7 @@ export function TasksPage() {
           <div
             role="tablist"
             aria-label="Task view mode"
-            className="inline-flex rounded-xl border border-slate-200/80 bg-white p-1 shadow-xs dark:border-slate-700 dark:bg-[#182230]"
+            className="inline-flex rounded-xl border border-slate-200/80 bg-white p-1 shadow-xs dark:border-white/[0.08] dark:bg-[#0A0A0D]"
           >
             <button
               type="button"
@@ -409,8 +419,8 @@ export function TasksPage() {
               onClick={() => setViewMode('board')}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 viewMode === 'board'
-                  ? 'bg-[#172b43] text-white shadow-xs dark:bg-indigo-600'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-[#222f40]'
+                  ? 'bg-[#0F172A] text-white shadow-xs dark:bg-white dark:text-[#050507]'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/[0.05]'
               }`}
             >
               <LayoutGrid size={14} />
@@ -423,8 +433,8 @@ export function TasksPage() {
               onClick={() => setViewMode('list')}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 viewMode === 'list'
-                  ? 'bg-[#172b43] text-white shadow-xs dark:bg-indigo-600'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-[#222f40]'
+                  ? 'bg-[#0F172A] text-white shadow-xs dark:bg-white dark:text-[#050507]'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/[0.05]'
               }`}
             >
               <List size={14} />
@@ -437,7 +447,7 @@ export function TasksPage() {
               type="button"
               onClick={openNew}
               disabled={!projects.length}
-              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-[#172b43] hover:shadow-md focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#172b43]/25 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-md focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#172b43]/25 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white dark:text-[#050507] dark:hover:bg-slate-200"
             >
               <Plus size={16} strokeWidth={2.4} /> New task
             </button>
@@ -447,13 +457,13 @@ export function TasksPage() {
 
       {error && <ErrorBanner message={error} />}
       {notice && (
-        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
           {notice}
         </div>
       )}
 
       {/* Search & Filter Bar */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm xl:flex-row xl:items-center dark:border-slate-700 dark:bg-[#182230]">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm xl:flex-row xl:items-center dark:border-white/[0.08] dark:bg-[#0A0A0D]">
         <div className="relative min-w-0 flex-1">
           <Search aria-hidden="true" size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
@@ -526,7 +536,7 @@ export function TasksPage() {
             <button
               type="button"
               onClick={clearFilters}
-              className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-[#222f40]"
+              className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:border-white/[0.08] dark:text-slate-300 dark:hover:bg-white/[0.05]"
             >
               Clear
             </button>
@@ -534,8 +544,8 @@ export function TasksPage() {
         </div>
 
         <p className="shrink-0 text-xs font-medium text-slate-500 xl:pl-1" aria-live="polite">
-          <span className="font-semibold text-[#172b43] dark:text-slate-200">{filtered.length}</span> of{' '}
-          <span className="font-semibold text-[#172b43] dark:text-slate-200">{tasks.length}</span>
+          <span className="font-semibold text-slate-900 dark:text-white">{filtered.length}</span> of{' '}
+          <span className="font-semibold text-slate-900 dark:text-white">{tasks.length}</span>
         </p>
       </div>
 
@@ -587,17 +597,17 @@ export function TasksPage() {
                 className={`w-[min(84vw,340px)] shrink-0 snap-start rounded-2xl border p-3.5 transition-colors sm:w-auto sm:min-w-0 sm:p-4 ${
                   dragOverStatus === column.id
                     ? 'border-indigo-300 bg-indigo-50/70 ring-2 ring-indigo-500/20 dark:bg-indigo-950/30'
-                    : 'border-slate-200/80 bg-slate-50/90 dark:border-slate-700 dark:bg-[#151f2d]'
+                    : 'border-slate-200/80 bg-slate-50/90 dark:border-white/[0.08] dark:bg-[#0E0E12]'
                 }`}
               >
                 <div className="mb-3.5 flex items-center justify-between px-1">
-                  <h2 id={`task-column-${column.id}`} className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#172b43] dark:text-slate-200">
+                  <h2 id={`task-column-${column.id}`} className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
                     <span aria-hidden="true" className={`h-2 w-2 rounded-full ${column.tone}`} />
                     {column.label}
                   </h2>
                   <span
                     aria-label={`${lane.length} tasks`}
-                    className="grid h-6 min-w-6 place-items-center rounded-md border border-slate-200/80 bg-white px-2 text-[11px] font-bold tabular-nums text-slate-600 dark:border-slate-700 dark:bg-[#182230] dark:text-slate-300"
+                    className="grid h-6 min-w-6 place-items-center rounded-md border border-slate-200/80 bg-white px-2 text-[11px] font-bold tabular-nums text-slate-600 dark:border-white/[0.08] dark:bg-[#0A0A0D] dark:text-slate-300"
                   >
                     {lane.length}
                   </span>
@@ -626,7 +636,7 @@ export function TasksPage() {
                           setDraggedTaskId(null)
                           setDragOverStatus(null)
                         }}
-                        className={`group rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm transition-all hover:border-indigo-200 hover:shadow-md dark:border-slate-700 dark:bg-[#182230] ${
+                        className={`group rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm transition-all hover:border-indigo-200 hover:shadow-md dark:border-white/[0.08] dark:bg-[#0A0A0D] ${
                           movable ? 'cursor-grab active:cursor-grabbing' : ''
                         } ${draggedTaskId === task.id ? 'opacity-50' : ''}`}
                       >
@@ -642,7 +652,7 @@ export function TasksPage() {
                             <button
                               aria-label={`Open ${task.title} details`}
                               onClick={() => showDetails(task)}
-                              className="min-w-0 break-words text-left text-sm font-semibold leading-5 text-[#172b43] transition hover:text-indigo-600 focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-slate-100 dark:hover:text-indigo-300"
+                              className="min-w-0 break-words text-left text-sm font-semibold leading-5 text-slate-900 dark:text-white transition hover:text-indigo-600 focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-white dark:hover:text-indigo-300"
                             >
                               {task.title}
                             </button>
@@ -654,7 +664,7 @@ export function TasksPage() {
                                 <button
                                   aria-label={`Edit ${task.title}`}
                                   onClick={() => openEdit(task)}
-                                  className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 transition hover:bg-indigo-50 hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+                                  className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 transition hover:bg-indigo-50 hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300"
                                 >
                                   <Pencil size={13} />
                                 </button>
@@ -663,7 +673,7 @@ export function TasksPage() {
                                 <button
                                   aria-label={`Delete ${task.title}`}
                                   onClick={() => remove(task)}
-                                  className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+                                  className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 dark:hover:bg-rose-500/15 dark:hover:text-rose-300"
                                 >
                                   <Trash2 size={13} />
                                 </button>
@@ -674,7 +684,7 @@ export function TasksPage() {
 
                         {/* Project tag pill */}
                         <div className="mt-2.5">
-                          <span className="inline-flex max-w-full items-center truncate rounded-md border border-slate-200/80 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-300">
+                          <span className="inline-flex max-w-full items-center truncate rounded-md border border-slate-200/80 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300">
                             {task.project?.project_name ?? 'Project'}
                           </span>
                         </div>
@@ -684,18 +694,18 @@ export function TasksPage() {
                           {task.due_date && (
                             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                               <CalendarDays aria-hidden="true" size={12} className="text-slate-400" />
-                              {new Date(`${task.due_date}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                              {formatDueDate(task.due_date)}
                             </span>
                           )}
                         </div>
 
-                        <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-700/70">
+                        <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-white/[0.08]">
                           <div className="flex min-w-0 items-center gap-2">
                             <span
                               className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border text-[9px] font-bold ${
                                 task.assignee?.full_name || task.assigned_role?.name
                                   ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-200'
-                                  : 'border-slate-200 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
+                                  : 'border-slate-200 bg-slate-100 text-slate-500 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-400'
                               }`}
                             >
                               {avatarInitials}
@@ -708,7 +718,7 @@ export function TasksPage() {
                           <button
                             aria-label={`View comments and files for ${task.title}`}
                             onClick={() => showDetails(task)}
-                            className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-slate-400 transition hover:bg-indigo-50 hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+                            className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-slate-400 transition hover:bg-indigo-50 hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300"
                           >
                             <MessageCircle size={14} />
                           </button>
@@ -729,7 +739,7 @@ export function TasksPage() {
                               aria-label={`Update status for ${task.title}`}
                               value={task.status}
                               onChange={(event) => updateStatus(task, event.target.value as TaskStatus)}
-                              className="w-full rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 text-xs font-medium text-slate-700 outline-none transition hover:border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-200"
+                              className="w-full rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 text-xs font-medium text-slate-700 outline-none transition hover:border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-200"
                             >
                               <option value="todo">To do</option>
                               <option value="in_progress">In progress</option>
@@ -742,7 +752,7 @@ export function TasksPage() {
                     )
                   })}
                   {lane.length === 0 && (
-                    <p className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-400 dark:border-slate-700">
+                    <p className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-400 dark:border-white/[0.08]">
                       No tasks in this stage
                     </p>
                   )}
@@ -753,10 +763,10 @@ export function TasksPage() {
         </div>
       ) : (
         /* List View */
-        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-700 dark:bg-[#182230]">
+        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-white/[0.08] dark:bg-[#0A0A0D]">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[780px] text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-300">
+              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300">
                 <tr>
                   <th className="px-5 py-3.5">Task</th>
                   <th className="px-4 py-3.5">Project</th>
@@ -778,18 +788,18 @@ export function TasksPage() {
                       : 'U'
 
                   return (
-                    <tr key={task.id} className="transition hover:bg-slate-50/80 dark:hover:bg-[#202d42]/50">
+                    <tr key={task.id} className="transition hover:bg-slate-50/80 dark:hover:bg-white/[0.05]">
                       <td className="px-5 py-3.5">
                         <button
                           type="button"
                           onClick={() => showDetails(task)}
-                          className="text-left text-sm font-semibold text-[#172b43] hover:text-indigo-600 dark:text-slate-100"
+                          className="text-left text-sm font-semibold text-slate-900 dark:text-white hover:text-indigo-600 dark:text-white"
                         >
                           {task.title}
                         </button>
                       </td>
                       <td className="px-4 py-3.5">
-                        <span className="inline-flex rounded-md border border-slate-200/80 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-300">
+                        <span className="inline-flex rounded-md border border-slate-200/80 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-600 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300">
                           {task.project?.project_name ?? 'Project'}
                         </span>
                       </td>
@@ -802,7 +812,7 @@ export function TasksPage() {
                             aria-label={`Update status for ${task.title}`}
                             value={task.status}
                             onChange={(event) => updateStatus(task, event.target.value as TaskStatus)}
-                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-200"
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-200"
                           >
                             <option value="todo">To do</option>
                             <option value="in_progress">In progress</option>
@@ -827,7 +837,7 @@ export function TasksPage() {
                         {task.due_date ? (
                           <span className="inline-flex items-center gap-1.5">
                             <CalendarDays size={13} className="text-slate-400" />
-                            {new Date(`${task.due_date}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                            {formatDueDate(task.due_date)}
                           </span>
                         ) : (
                           '—'
@@ -842,7 +852,7 @@ export function TasksPage() {
                               <button
                                 type="button"
                                 onClick={() => claimTask(task)}
-                                className="rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                                className="rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-200 dark:hover:bg-indigo-900/60"
                               >
                                 Claim
                               </button>
@@ -850,7 +860,7 @@ export function TasksPage() {
                           <button
                             aria-label={`View comments and files for ${task.title}`}
                             onClick={() => showDetails(task)}
-                            className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-indigo-50 hover:text-indigo-600"
+                            className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300"
                           >
                             <MessageCircle size={15} />
                           </button>
@@ -858,7 +868,7 @@ export function TasksPage() {
                             <button
                               aria-label={`Edit ${task.title}`}
                               onClick={() => openEdit(task)}
-                              className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-indigo-50 hover:text-indigo-600"
+                              className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300"
                             >
                               <Pencil size={15} />
                             </button>
@@ -867,7 +877,7 @@ export function TasksPage() {
                             <button
                               aria-label={`Delete ${task.title}`}
                               onClick={() => remove(task)}
-                              className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15 dark:hover:text-rose-300"
                             >
                               <Trash2 size={15} />
                             </button>
@@ -934,7 +944,7 @@ export function TasksPage() {
                     {people
                       .filter(
                         (person) =>
-                          (person.role === 'developer' || person.custom_role_id) &&
+                          (normalizeRole(person.role) === 'developer' || person.custom_role_id) &&
                           hasPermission(person, 'tasks.update_status') &&
                           teamMemberships.some((member) => member.project_id === form.project_id && member.user_id === person.id),
                       )
@@ -954,7 +964,7 @@ export function TasksPage() {
                   >
                     <option value="">No role queue</option>
                     {customRoles
-                      .filter((role) => role.permissions.includes('tasks.claim') && role.permissions.includes('tasks.update_status'))
+                      .filter((role) => (role.permissions ?? []).includes('tasks.claim') && (role.permissions ?? []).includes('tasks.update_status'))
                       .map((role) => (
                         <option key={role.id} value={role.id}>
                           {role.name}
@@ -1044,7 +1054,7 @@ export function TasksPage() {
                 {comments.map((comment) => (
                   <div key={comment.id} className="rounded-xl bg-slate-50 p-3">
                     <p className="text-xs font-semibold text-ink">
-                      {comment.author?.[0]?.full_name ?? 'Team member'}{' '}
+                      {getCommentAuthorName(comment.author)}{' '}
                       <span className="ml-1 font-normal text-muted">{new Date(comment.created_at).toLocaleDateString()}</span>
                     </p>
                     <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{comment.comment}</p>

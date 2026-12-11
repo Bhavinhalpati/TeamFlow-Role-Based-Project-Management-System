@@ -24,7 +24,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { ErrorBanner, inputClass, Loading } from '../components/ui'
+import { Button, ErrorBanner, inputClass, Loading, Modal } from '../components/ui'
 import { useAuth } from '../contexts/useAuth'
 import {
   evaluatePromptGuardrail,
@@ -35,6 +35,7 @@ import {
   type AiWorkspaceSnapshot,
   type GuardrailInterceptionResult,
 } from '../lib/aiGuardrails'
+import { isAiResponseGuardrailRefusal, logSecurityAuditEvent } from '../lib/securityAudit'
 import { supabase } from '../lib/supabase'
 import {
   askAssistant,
@@ -187,7 +188,7 @@ function renderInlineFormatting(text: string) {
   return text.split(/(\*\*.+?\*\*|`.+?`|\*.+?\*)/g).map((part, index) => {
     if (part.startsWith('**') && part.endsWith('**')) {
       return (
-        <strong key={index} className="font-semibold text-[#172b43] dark:text-white">
+        <strong key={index} className="font-semibold text-slate-900 dark:text-white">
           {part.slice(2, -2)}
         </strong>
       )
@@ -196,7 +197,7 @@ function renderInlineFormatting(text: string) {
       return (
         <code
           key={index}
-          className="rounded-md border border-slate-200/80 bg-slate-100 px-1.5 py-0.5 font-mono text-[0.85em] text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-indigo-300"
+          className="rounded-md border border-slate-200/80 bg-slate-100 px-1.5 py-0.5 font-mono text-[0.85em] text-indigo-700 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-indigo-300"
         >
           {part.slice(1, -1)}
         </code>
@@ -233,7 +234,7 @@ function renderAssistantContent(content: string) {
       blocks.push(
         <pre
           key={blockKey}
-          className="overflow-x-auto rounded-xl border border-slate-200 bg-slate-900 px-3.5 py-2.5 font-mono text-xs leading-5 text-slate-100 dark:border-slate-700"
+          className="overflow-x-auto rounded-xl border border-slate-200 bg-slate-900 px-3.5 py-2.5 font-mono text-xs leading-5 text-slate-100 dark:border-white/[0.08]"
         >
           <code>{codeLines.join('\n')}</code>
         </pre>,
@@ -242,7 +243,7 @@ function renderAssistantContent(content: string) {
     }
 
     if (/^\s*(?:---|\*\*\*)\s*$/.test(line)) {
-      blocks.push(<hr key={blockKey} className="my-2 border-slate-200/80 dark:border-slate-700" />)
+      blocks.push(<hr key={blockKey} className="my-2 border-slate-200/80 dark:border-white/[0.08]" />)
       index += 1
       continue
     }
@@ -253,9 +254,9 @@ function renderAssistantContent(content: string) {
       const Heading = level === 1 ? 'h3' : level === 2 ? 'h4' : 'h5'
       const headingClass =
         level === 1
-          ? 'border-b border-slate-100 pb-1.5 pt-1 text-[15px] font-bold tracking-tight text-[#172b43] dark:border-slate-700/70 dark:text-slate-100'
+          ? 'border-b border-slate-100 pb-1.5 pt-1 text-[15px] font-bold tracking-tight text-slate-900 dark:text-white dark:border-white/[0.08] dark:text-white'
           : level === 2
-            ? 'pt-1 text-sm font-bold text-[#172b43] dark:text-slate-100'
+            ? 'pt-1 text-sm font-bold text-slate-900 dark:text-white'
             : 'text-[13.5px] font-semibold text-indigo-700 dark:text-indigo-300'
       blocks.push(
         <Heading key={blockKey} className={headingClass}>
@@ -369,6 +370,9 @@ export function AiAssistantPage() {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [conversationToDelete, setConversationToDelete] = useState<AssistantConversation | null>(null)
+  const [deletingConversation, setDeletingConversation] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const scopePopoverRef = useRef<HTMLDivElement>(null)
   const historyRequest = useRef(0)
@@ -515,22 +519,38 @@ export function AiAssistantPage() {
     setError('')
     setNotice('')
 
+    const actorName = profile?.full_name?.trim() || profile?.email || 'Workspace Member'
+    const actorRole =
+      roleScope === 'project_manager' && rolePolicy.roleDisplayName === 'Project manager'
+        ? 'Project Manager'
+        : rolePolicy.roleDisplayName || 'Developer'
+    const querySnippet = text.length > 45 ? `${text.slice(0, 45)}...` : text
+
     // 1. Pre-flight Client-Side Intent Guardrail Interceptor
     const guardrailMatch = evaluatePromptGuardrail(text, roleScope)
     if (guardrailMatch) {
       const now = Date.now()
+      const createdAtIso = new Date(now).toISOString()
+      logSecurityAuditEvent({
+        category: 'guardrail_block',
+        actor_name: actorName,
+        actor_role: actorRole,
+        message: `AI Guardrail blocked restricted query: '${querySnippet}'`,
+        status: 'Blocked',
+        created_at: createdAtIso,
+      })
       const userPromptMessage: AssistantMessage = {
         id: crypto.randomUUID(),
         role: 'user',
         content: text,
-        created_at: new Date(now).toISOString(),
+        created_at: createdAtIso,
       }
       const blockedEntry: FeedEntry = {
         kind: 'blocked',
         id: crypto.randomUUID(),
         created_at: new Date(now + 1).toISOString(),
         guardrail: guardrailMatch,
-        roleLabel: rolePolicy.roleDisplayName,
+        roleLabel: actorRole,
       }
       setLocalEntries((current) => [...current, { kind: 'message', message: userPromptMessage }, blockedEntry])
       setDraft('')
@@ -556,6 +576,16 @@ export function AiAssistantPage() {
     setDraft('')
     try {
       const data = await askAssistant(promptForModel, selectedConversationId, activeMode, scopedPayload)
+      if (roleScope !== 'admin' && isAiResponseGuardrailRefusal(data.assistantMessage.content)) {
+        logSecurityAuditEvent({
+          category: 'guardrail_block',
+          actor_name: actorName,
+          actor_role: actorRole,
+          message: `AI Guardrail blocked restricted query: '${querySnippet}'`,
+          status: 'Blocked',
+          created_at: data.assistantMessage.created_at,
+        })
+      }
       if (selectedConversationRef.current === conversationAtSend) {
         setSelectedConversationId(data.conversationId)
         setMessages((current) => [...current, data.assistantMessage])
@@ -590,18 +620,30 @@ export function AiAssistantPage() {
     }
   }
 
-  const deleteConversation = async (conversation: AssistantConversation) => {
-    if (!window.confirm(`Delete "${conversation.title}" and its conversation history?`)) return
+  const closeDeleteConfirmation = () => {
+    if (deletingConversation) return
+    setConversationToDelete(null)
+    setDeleteError('')
+  }
+
+  const confirmDeleteConversation = async () => {
+    if (!conversationToDelete || deletingConversation) return
+    const conversation = conversationToDelete
     setError('')
+    setDeleteError('')
+    setDeletingConversation(true)
     try {
       await deleteAssistantConversation(conversation.id)
     } catch (deleteError) {
-      setError(deleteError instanceof Error ? deleteError.message : 'Unable to delete the conversation.')
+      setDeleteError(deleteError instanceof Error ? deleteError.message : 'Unable to delete the conversation.')
+      setDeletingConversation(false)
       return
     }
     setConversations((current) => current.filter((item) => item.id !== conversation.id))
     if (selectedConversationId === conversation.id) startNewConversation()
     setNotice('Conversation deleted.')
+    setDeletingConversation(false)
+    setConversationToDelete(null)
   }
 
   const copyResponse = async (message: AssistantMessage) => {
@@ -637,7 +679,7 @@ export function AiAssistantPage() {
             <BrainCircuit size={18} />
           </span>
           <div>
-            <h1 className="text-xl font-semibold leading-7 tracking-[-.025em] text-[#172b43] sm:text-2xl dark:text-slate-100">
+            <h1 className="text-xl font-semibold leading-7 tracking-[-.025em] text-slate-900 dark:text-white sm:text-2xl dark:text-white">
               Project assistant
             </h1>
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -664,11 +706,11 @@ export function AiAssistantPage() {
               <div
                 role="dialog"
                 aria-label="Active AI Guardrail Policy"
-                className="absolute right-0 top-11 z-40 w-[330px] rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xl sm:w-[370px] dark:border-slate-700 dark:bg-[#182230]"
+                className="absolute right-0 top-11 z-40 w-[330px] rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xl sm:w-[370px] dark:border-white/[0.08] dark:bg-[#0A0A0D]"
               >
-                <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-700/70">
+                <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-white/[0.08]">
                   <div>
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#172b43] dark:text-slate-100">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
                       <ShieldCheck size={14} className="text-emerald-600 dark:text-emerald-400" />
                       Active Guardrail: {rolePolicy.badgeLabel}
                     </div>
@@ -688,19 +730,19 @@ export function AiAssistantPage() {
 
                 {/* Live Pre-Prompt Context Counters */}
                 <div className="mt-3 grid grid-cols-3 gap-2">
-                  <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-2.5 py-2 dark:border-slate-700 dark:bg-[#202d42]">
+                  <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-2.5 py-2 dark:border-white/[0.08] dark:bg-[#0E0E12]">
                     <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">Projects</p>
-                    <p className="mt-0.5 text-sm font-bold tabular-nums text-[#172b43] dark:text-slate-100">
+                    <p className="mt-0.5 text-sm font-bold tabular-nums text-slate-900 dark:text-white">
                       {activeScopedContext.projects.length}
                     </p>
                   </div>
-                  <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-2.5 py-2 dark:border-slate-700 dark:bg-[#202d42]">
+                  <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-2.5 py-2 dark:border-white/[0.08] dark:bg-[#0E0E12]">
                     <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">Tasks</p>
-                    <p className="mt-0.5 text-sm font-bold tabular-nums text-[#172b43] dark:text-slate-100">
+                    <p className="mt-0.5 text-sm font-bold tabular-nums text-slate-900 dark:text-white">
                       {activeScopedContext.tasks.length}
                     </p>
                   </div>
-                  <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-2.5 py-2 dark:border-slate-700 dark:bg-[#202d42]">
+                  <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-2.5 py-2 dark:border-white/[0.08] dark:bg-[#0E0E12]">
                     <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">Team Load</p>
                     <p
                       className={`mt-0.5 text-[11px] font-bold ${
@@ -729,7 +771,7 @@ export function AiAssistantPage() {
                     </ul>
                   </div>
 
-                  <div className="border-t border-slate-100 pt-2.5 dark:border-slate-700/70">
+                  <div className="border-t border-slate-100 pt-2.5 dark:border-white/[0.08]">
                     <p className="mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-300">
                       Restricted &amp; Stripped
                     </p>
@@ -750,7 +792,7 @@ export function AiAssistantPage() {
           <button
             type="button"
             onClick={startNewConversation}
-            className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#172b43] hover:shadow-md active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#172b43]/25 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+            className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-md active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#172b43]/25 dark:bg-white dark:text-[#050507] dark:hover:bg-slate-200"
           >
             <Plus size={15} strokeWidth={2.4} /> New conversation
           </button>
@@ -763,19 +805,39 @@ export function AiAssistantPage() {
         </div>
       )}
       {notice && (
-        <div role="status" className="shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-700">
+        <div role="status" className="shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
           {notice}
         </div>
+      )}
+
+      {conversationToDelete && (
+        <Modal title="Delete conversation?" onClose={closeDeleteConfirmation} size="max-w-md">
+          <div className="space-y-5">
+            <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">
+              Delete <span className="font-semibold text-slate-900 dark:text-white">{conversationToDelete.title}</span> and its conversation history? This action cannot be undone.
+            </p>
+            {deleteError && <ErrorBanner message={deleteError} />}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="secondary" disabled={deletingConversation} onClick={closeDeleteConfirmation}>
+                Cancel
+              </Button>
+              <Button type="button" variant="danger" disabled={deletingConversation} onClick={() => void confirmDeleteConversation()}>
+                {deletingConversation && <LoaderCircle size={15} className="animate-spin" />}
+                {deletingConversation ? 'Deleting...' : 'Delete conversation'}
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
 
       {/* Main AI Workspace Shell */}
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden lg:flex-row">
         {/* Collapsible Left History Sidebar */}
         {historyOpen && (
-          <aside className="flex max-h-44 min-h-0 shrink-0 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-3 shadow-sm lg:max-h-none lg:w-[250px] dark:border-slate-700 dark:bg-[#182230]">
+          <aside className="flex max-h-44 min-h-0 shrink-0 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-3 shadow-sm lg:max-h-none lg:w-[250px] dark:border-white/[0.08] dark:bg-[#0A0A0D]">
             <div className="mb-3 flex shrink-0 items-center justify-between px-2 pt-0.5">
               <h2 className="text-[11px] font-bold uppercase tracking-[.14em] text-slate-400">History</h2>
-              <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-slate-600 dark:bg-[#222f40] dark:text-slate-300">
+              <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-slate-600 dark:bg-[#0E0E12] dark:text-slate-300">
                 {conversations.length}
               </span>
             </div>
@@ -789,7 +851,7 @@ export function AiAssistantPage() {
                       className={`min-w-0 flex-1 rounded-xl px-3 py-2.5 text-left transition ${
                         selectedConversationId === conversation.id
                           ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200/80 dark:bg-indigo-950/60 dark:text-indigo-200 dark:ring-indigo-800/70'
-                          : 'text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-[#202d42]'
+                          : 'text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-white/[0.05]'
                       }`}
                     >
                       <span className="block truncate text-xs font-semibold">{conversation.title}</span>
@@ -799,9 +861,12 @@ export function AiAssistantPage() {
                       </span>
                     </button>
                     <button
-                      onClick={() => void deleteConversation(conversation)}
+                      onClick={() => {
+                        setDeleteError('')
+                        setConversationToDelete(conversation)
+                      }}
                       aria-label={`Delete ${conversation.title}`}
-                      className="rounded-lg p-2 text-slate-300 opacity-0 transition hover:bg-rose-50 hover:text-rose-600 focus:opacity-100 group-hover:opacity-100"
+                      className="rounded-lg p-2 text-slate-300 opacity-0 transition hover:bg-rose-50 hover:text-rose-600 focus:opacity-100 group-hover:opacity-100 dark:hover:bg-rose-500/15 dark:hover:text-rose-300"
                     >
                       <Trash2 size={14} />
                     </button>
@@ -817,22 +882,22 @@ export function AiAssistantPage() {
         )}
 
         {/* Chat Workspace Panel */}
-        <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-700 dark:bg-[#182230]">
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-white/[0.08] dark:bg-[#0A0A0D]">
           {/* Top Context Bar */}
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-slate-200/80 bg-white px-4 py-2.5 sm:px-5 dark:border-slate-700 dark:bg-[#182230]">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-slate-200/80 bg-white px-4 py-2.5 sm:px-5 dark:border-white/[0.08] dark:bg-[#0A0A0D]">
             <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => setHistoryOpen((prev) => !prev)}
                 aria-label={historyOpen ? 'Collapse conversation history' : 'Expand conversation history'}
                 title={historyOpen ? 'Hide history' : 'Show history'}
-                className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200/80 bg-slate-50 text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-300"
+                className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200/80 bg-slate-50 text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300"
               >
                 {historyOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
               </button>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-sm font-bold text-[#172b43] dark:text-slate-100">TeamFlow AI</h2>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">TeamFlow AI</h2>
                   <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
                     <Sparkles size={10} />
                     {selectedProjectName ? `Scope: ${selectedProjectName}` : 'All accessible projects'}
@@ -869,21 +934,21 @@ export function AiAssistantPage() {
           </div>
 
           {/* Messages / Role-Dynamic Starter State */}
-          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto bg-slate-50/70 p-4 sm:p-6 dark:bg-[#131b26]">
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto bg-slate-50/70 p-4 sm:p-6 dark:bg-[#0A0A0D]">
             {!feedEntries.length ? (
               <div className="mx-auto flex min-h-full max-w-2xl flex-col justify-center py-4">
                 <div className="mb-7 text-center">
                   <span className="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-2xl border border-indigo-100 bg-indigo-50 text-indigo-600 shadow-xs dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-300">
                     <Sparkles size={22} />
                   </span>
-                  <h3 className="text-xl font-bold tracking-tight text-[#172b43] dark:text-slate-100">
+                  <h3 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
                     What would you like to analyze?
                   </h3>
                   <p className="mt-2 text-sm leading-6 text-slate-500 dark:text-slate-400">
                     Prompts below are tailored for{' '}
-                    <span className="font-semibold text-[#172b43] dark:text-slate-200">{rolePolicy.roleDisplayName}</span>{' '}
+                    <span className="font-semibold text-slate-900 dark:text-white">{rolePolicy.roleDisplayName}</span>{' '}
                     and scoped to{' '}
-                    <span className="font-semibold text-[#172b43] dark:text-slate-200">
+                    <span className="font-semibold text-slate-900 dark:text-white">
                       {selectedProjectName ?? 'your authorized workspace'}
                     </span>
                     .
@@ -899,13 +964,13 @@ export function AiAssistantPage() {
                         key={card.title}
                         type="button"
                         onClick={() => void sendMessage(card.prompt, card.mode)}
-                        className="group flex items-start gap-3.5 rounded-2xl border border-slate-200/80 bg-white p-4 text-left shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 dark:border-slate-700 dark:bg-[#182230] dark:hover:border-indigo-500/40"
+                        className="group flex items-start gap-3.5 rounded-2xl border border-slate-200/80 bg-white p-4 text-left shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 dark:border-white/[0.08] dark:bg-[#0A0A0D] dark:hover:border-indigo-500/40"
                       >
                         <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${card.iconTone}`}>
                           <CardIcon size={18} />
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block text-sm font-semibold text-[#172b43] group-hover:text-indigo-600 dark:text-slate-100 dark:group-hover:text-indigo-300">
+                          <span className="block text-sm font-semibold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:text-white dark:group-hover:text-indigo-300">
                             {card.title}
                           </span>
                           <span className="mt-1 block text-xs leading-5 text-slate-500 dark:text-slate-400">
@@ -921,14 +986,14 @@ export function AiAssistantPage() {
               feedEntries.map((entry) => {
                 if (entry.kind === 'blocked') {
                   return (
-                    <article key={entry.id} className="flex gap-3">
+                    <article key={entry.id} className="flex min-w-0 gap-3">
                       <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 dark:border-rose-800/70 dark:bg-rose-950/60 dark:text-rose-300">
                         <ShieldAlert size={16} />
                       </span>
-                      <div className="max-w-[96%] flex-1 sm:max-w-[92%]">
+                      <div className="min-w-0 max-w-[96%] flex-1 sm:max-w-[92%]">
                         <div
                           role="alert"
-                          className="overflow-hidden rounded-2xl border border-rose-200/90 bg-white shadow-sm dark:border-rose-500/30 dark:bg-[#182230]"
+                          className="overflow-hidden rounded-2xl border border-rose-200/90 bg-white shadow-sm dark:border-rose-500/30 dark:bg-[#0A0A0D]"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-100 bg-rose-50/75 px-4 py-2.5 sm:px-5 dark:border-rose-500/20 dark:bg-rose-950/35">
                             <div className="flex items-center gap-2">
@@ -944,7 +1009,7 @@ export function AiAssistantPage() {
 
                           <div className="space-y-3 px-4 py-3.5 text-xs leading-5 sm:px-5 dark:text-slate-200">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-semibold text-slate-600 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-300">
+                              <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-semibold text-slate-600 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300">
                                 Policy: {entry.guardrail.category}
                               </span>
                               <span className="rounded-md border border-indigo-200/80 bg-indigo-50/80 px-2 py-0.5 font-semibold text-indigo-700 dark:border-indigo-800/60 dark:bg-indigo-950/50 dark:text-indigo-200">
@@ -956,8 +1021,8 @@ export function AiAssistantPage() {
                               {entry.guardrail.reason}
                             </p>
 
-                            <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-3.5 py-2.5 text-slate-600 dark:border-slate-700/70 dark:bg-[#202d42]/70 dark:text-slate-300">
-                              <span className="font-semibold text-[#172b43] dark:text-slate-100">Allowed instead: </span>
+                            <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-3.5 py-2.5 text-slate-600 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300">
+                              <span className="font-semibold text-slate-900 dark:text-white">Allowed instead: </span>
                               {entry.guardrail.allowedAlternative}
                             </div>
                           </div>
@@ -969,23 +1034,23 @@ export function AiAssistantPage() {
 
                 const message = entry.message
                 return (
-                  <article key={message.id} className={`flex gap-3 ${message.role === 'user' ? 'flex-row-reverse' : ''}`}>
+                  <article key={message.id} className={`flex min-w-0 gap-3 ${message.role === 'user' ? 'flex-row-reverse' : ''}`}>
                     <span
                       className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl border ${
                         message.role === 'assistant'
                           ? 'border-indigo-100 bg-indigo-50 text-indigo-600 dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-300'
-                          : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-200'
+                          : 'border-slate-200 bg-white text-slate-700 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-200'
                       }`}
                     >
                       {message.role === 'assistant' ? <BrainCircuit size={16} /> : <UserRound size={15} />}
                     </span>
 
                     {message.role === 'assistant' ? (
-                      <div className="max-w-[96%] flex-1 sm:max-w-[92%]">
-                        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-700 dark:bg-[#182230]">
-                          <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-2 sm:px-5 dark:border-slate-700/70 dark:bg-[#202d42]/60">
+                      <div className="min-w-0 max-w-[96%] flex-1 sm:max-w-[92%]">
+                        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-white/[0.08] dark:bg-[#0A0A0D]">
+                          <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-2 sm:px-5 dark:border-white/[0.08] dark:bg-[#0E0E12]">
                             <div className="flex items-center gap-2">
-                              <span className="text-xs font-bold text-[#172b43] dark:text-slate-100">TeamFlow AI</span>
+                              <span className="text-xs font-bold text-slate-900 dark:text-white">TeamFlow AI</span>
                               <time className="text-[10.5px] font-medium text-slate-400">
                                 {messageTime(message.created_at)}
                               </time>
@@ -993,7 +1058,7 @@ export function AiAssistantPage() {
                             <button
                               type="button"
                               onClick={() => void copyResponse(message)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200/80 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:border-indigo-200 hover:text-indigo-600 dark:border-slate-700 dark:bg-[#182230] dark:text-slate-300"
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200/80 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:border-indigo-200 hover:text-indigo-600 dark:border-white/[0.08] dark:bg-[#0A0A0D] dark:text-slate-300"
                             >
                               {copiedId === message.id ? (
                                 <>
@@ -1014,7 +1079,7 @@ export function AiAssistantPage() {
                         </div>
                       </div>
                     ) : (
-                      <div className="max-w-[88%] rounded-2xl rounded-tr-md bg-[#172b43] px-4 py-3 text-white shadow-xs sm:max-w-[76%] dark:bg-indigo-600">
+                      <div className="max-w-[88%] rounded-2xl rounded-tr-md bg-[#0F172A] px-4 py-3 text-white shadow-xs sm:max-w-[76%] dark:bg-indigo-600">
                         <p className="whitespace-pre-wrap break-words text-sm leading-6">{message.content}</p>
                         <time className="mt-1.5 block text-[10px] text-white/70">{messageTime(message.created_at)}</time>
                       </div>
@@ -1030,15 +1095,15 @@ export function AiAssistantPage() {
                 <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl border border-indigo-100 bg-indigo-50 text-indigo-600 dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-300">
                   <LoaderCircle size={16} className="animate-spin" />
                 </span>
-                <div className="w-full max-w-lg rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-[#182230]">
+                <div className="w-full max-w-lg rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-white/[0.08] dark:bg-[#0A0A0D]">
                   <div className="mb-3 flex items-center gap-2 text-xs font-semibold text-indigo-600 dark:text-indigo-300">
                     <Sparkles size={13} />
                     Analyzing {rolePolicy.roleDisplayName.toLowerCase()}-scoped workspace context…
                   </div>
                   <div className="space-y-2.5 animate-pulse">
-                    <div className="h-2.5 w-4/5 rounded-full bg-slate-200/80 dark:bg-slate-700" />
-                    <div className="h-2.5 w-3/5 rounded-full bg-slate-200/60 dark:bg-slate-700/70" />
-                    <div className="h-2.5 w-2/3 rounded-full bg-slate-200/50 dark:bg-slate-700/50" />
+                    <div className="h-2.5 w-4/5 rounded-full bg-slate-200/80 dark:bg-[#0E0E12]" />
+                    <div className="h-2.5 w-3/5 rounded-full bg-slate-200/60 dark:bg-[#0E0E12]" />
+                    <div className="h-2.5 w-2/3 rounded-full bg-slate-200/50 dark:bg-[#0E0E12]/50" />
                   </div>
                 </div>
               </div>
@@ -1047,7 +1112,7 @@ export function AiAssistantPage() {
           </div>
 
           {/* Bottom Composer */}
-          <div className="shrink-0 border-t border-slate-200/80 bg-white px-3 py-2.5 sm:px-4 sm:py-3 dark:border-slate-700 dark:bg-[#182230]">
+          <div className="shrink-0 border-t border-slate-200/80 bg-white px-3 py-2.5 sm:px-4 sm:py-3 dark:border-white/[0.08] dark:bg-[#0A0A0D]">
             {!feedEntries.length && (
               <div className="mb-2 flex flex-wrap items-center gap-1.5">
                 {modes.map((item) => (
@@ -1058,7 +1123,7 @@ export function AiAssistantPage() {
                     className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                       mode === item.id
                         ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200/80 dark:bg-indigo-950/60 dark:text-indigo-200'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70 dark:bg-[#202d42] dark:text-slate-300'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70 dark:bg-[#0E0E12] dark:text-slate-300'
                     }`}
                   >
                     {item.label}
@@ -1069,7 +1134,7 @@ export function AiAssistantPage() {
 
             <form
               onSubmit={handleSubmit}
-              className="flex items-end gap-2 rounded-xl border border-slate-200/90 bg-slate-50/60 p-1.5 transition focus-within:border-indigo-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-500/15 dark:border-slate-700 dark:bg-[#202d42]"
+              className="flex items-end gap-2 rounded-xl border border-slate-200/90 bg-slate-50/60 p-1.5 transition focus-within:border-indigo-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-500/15 dark:border-white/[0.08] dark:bg-[#0E0E12]"
             >
               <label className="sr-only" htmlFor="assistant-message">
                 Message TeamFlow AI
@@ -1082,13 +1147,13 @@ export function AiAssistantPage() {
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={handleKeyDown}
                 placeholder={`Ask as ${rolePolicy.roleDisplayName} about your permitted workspace…`}
-                className="max-h-24 min-h-[36px] flex-1 resize-y bg-transparent px-2.5 py-1.5 text-sm text-[#172b43] outline-none placeholder:text-slate-400 dark:text-slate-100"
+                className="max-h-24 min-h-[36px] flex-1 resize-y bg-transparent px-2.5 py-1.5 text-sm text-slate-900 outline-none placeholder:text-slate-400 dark:text-white"
               />
               <button
                 type="submit"
                 disabled={sending || !draft.trim()}
                 aria-label="Send message"
-                className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#172b43] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 text-xs font-semibold text-white shadow-xs transition hover:bg-slate-800 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-white dark:text-[#050507] dark:hover:bg-slate-200"
               >
                 {sending ? <LoaderCircle size={14} className="animate-spin" /> : <Send size={14} />}
                 <span className="hidden sm:inline">Send</span>

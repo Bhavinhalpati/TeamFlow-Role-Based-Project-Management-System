@@ -1,4 +1,4 @@
-import { getRoleName, hasPermission } from './permissions'
+import { getRoleName, hasPermission, normalizeRole } from './permissions'
 import type { CustomPermission, Profile, Project, Task } from '../types'
 
 export type AiRoleScope = 'admin' | 'project_manager' | 'developer'
@@ -64,8 +64,9 @@ export interface GuardrailInterceptionResult {
 
 export function resolveAiRoleScope(profile: Profile | null | undefined): AiRoleScope {
   if (!profile) return 'developer'
-  if (profile.role === 'admin') return 'admin'
-  if (profile.role === 'manager' || (hasPermission(profile, 'tasks.manage') && hasPermission(profile, 'team.view'))) {
+  const normalizedRole = normalizeRole(profile.role)
+  if (normalizedRole === 'admin') return 'admin'
+  if (normalizedRole === 'manager' || (hasPermission(profile, 'tasks.manage') && hasPermission(profile, 'team.view'))) {
     return 'project_manager'
   }
   return 'developer'

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { FolderKanban, LoaderCircle, Plus, Search, ShieldCheck, Users } from 'lucide-react'
 import { Button, EmptyState, ErrorBanner, Field, inputClass, Loading, Modal } from '../components/ui'
+import { normalizeRole } from '../lib/permissions'
 import { supabase } from '../lib/supabase'
 import type { CustomRole, Profile, Role } from '../types'
 
@@ -44,10 +45,10 @@ function UserRoleBadge({ person }: { person: Profile }) {
     },
     developer: {
       label: 'Developer',
-      className: 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
+      className: 'border-slate-200 bg-slate-100 text-slate-700 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300',
     },
   }
-  const { label, className } = map[person.role]
+  const { label, className } = map[normalizeRole(person.role)]
   return (
     <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${className}`}>
       {label}
@@ -106,7 +107,7 @@ export function UsersPage() {
     else {
       const custom_role = roles.find((item) => item.id === customRoleId)
       setUsers((current) => current.map((user) => (user.id === person.id ? { ...user, role, custom_role_id: customRoleId, custom_role } : user)))
-      setNotice(`${person.full_name}'s role updated. They may need to refresh TeamFlow to see the change.`)
+      setNotice(`${person.full_name || person.email}'s role updated. They may need to refresh TeamFlow to see the change.`)
     }
     setSaving(null)
   }
@@ -133,7 +134,7 @@ export function UsersPage() {
   const projectCountByUser = useMemo(() => {
     const map = new Map<string, number>()
     for (const user of users) {
-      if (user.role === 'admin') {
+      if (normalizeRole(user.role) === 'admin') {
         map.set(user.id, projects.length)
         continue
       }
@@ -152,9 +153,9 @@ export function UsersPage() {
   const tabCounts = useMemo(
     () => ({
       '': users.length,
-      admin: users.filter((person) => person.role === 'admin').length,
-      manager: users.filter((person) => !person.custom_role_id && person.role === 'manager').length,
-      developer: users.filter((person) => !person.custom_role_id && person.role === 'developer').length,
+      admin: users.filter((person) => normalizeRole(person.role) === 'admin').length,
+      manager: users.filter((person) => !person.custom_role_id && normalizeRole(person.role) === 'manager').length,
+      developer: users.filter((person) => !person.custom_role_id && normalizeRole(person.role) === 'developer').length,
     }),
     [users],
   )
@@ -162,8 +163,8 @@ export function UsersPage() {
   const visible = useMemo(
     () =>
       users.filter((person) => {
-        const selectedRole = person.custom_role_id ? `custom:${person.custom_role_id}` : person.role
-        return (!roleFilter || selectedRole === roleFilter) && `${person.full_name} ${person.email}`.toLowerCase().includes(query.toLowerCase())
+        const selectedRole = person.custom_role_id ? `custom:${person.custom_role_id}` : normalizeRole(person.role)
+        return (!roleFilter || selectedRole === roleFilter) && `${person.full_name ?? ''} ${person.email}`.toLowerCase().includes(query.toLowerCase())
       }),
     [users, roleFilter, query],
   )
@@ -175,7 +176,7 @@ export function UsersPage() {
       {/* Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-[1.7rem] font-semibold leading-8 tracking-[-.03em] text-[#172b43] dark:text-slate-100">
+          <h1 className="text-[1.7rem] font-semibold leading-8 tracking-[-.03em] text-slate-900 dark:text-white">
             Team members
           </h1>
           <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
@@ -185,7 +186,7 @@ export function UsersPage() {
         <button
           type="button"
           onClick={() => setInviteOpen(true)}
-          className="inline-flex min-h-10 items-center justify-center gap-2 self-start rounded-xl bg-[#0F172A] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#172b43] hover:shadow-md focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#172b43]/25 sm:self-auto dark:bg-indigo-600 dark:hover:bg-indigo-500"
+          className="inline-flex min-h-10 items-center justify-center gap-2 self-start rounded-xl bg-[#0F172A] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-md focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#172b43]/25 sm:self-auto dark:bg-white dark:text-[#050507] dark:hover:bg-slate-200"
         >
           <Plus size={16} strokeWidth={2.4} /> Invite member
         </button>
@@ -193,13 +194,13 @@ export function UsersPage() {
 
       {error && <ErrorBanner message={error} />}
       {notice && (
-        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
           {notice}
         </div>
       )}
 
       {/* Filter Tabs & Search Bar */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm xl:flex-row xl:items-center xl:justify-between dark:border-slate-700 dark:bg-[#182230]">
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm xl:flex-row xl:items-center xl:justify-between dark:border-white/[0.08] dark:bg-[#0A0A0D]">
         <div role="tablist" aria-label="Filter members by role" className="flex flex-wrap items-center gap-1.5">
           {ROLE_TABS.map((tab) => {
             const active = roleFilter === tab.id
@@ -213,14 +214,14 @@ export function UsersPage() {
                 onClick={() => setRoleFilter(tab.id)}
                 className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                   active
-                    ? 'bg-[#172b43] text-white shadow-xs dark:bg-indigo-600'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-[#222f40]'
+                    ? 'bg-[#0F172A] text-white shadow-xs dark:bg-white dark:text-[#050507]'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/[0.05]'
                 }`}
               >
                 {tab.label}
                 <span
                   className={`rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${
-                    active ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-500 dark:bg-[#222f40] dark:text-slate-400'
+                    active ? 'bg-white/15 text-white dark:bg-slate-900/15 dark:text-[#050507]' : 'bg-slate-100 text-slate-500 dark:bg-[#0E0E12] dark:text-slate-400'
                   }`}
                 >
                   {count}
@@ -234,7 +235,7 @@ export function UsersPage() {
               aria-label="Filter by custom role"
               value={roleFilter.startsWith('custom:') ? roleFilter : ''}
               onChange={(event) => setRoleFilter(event.target.value)}
-              className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-600 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-300"
+              className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-600 outline-none focus:border-indigo-500 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300"
             >
               <option value="">Custom roles…</option>
               {roles.map((role) => (
@@ -258,7 +259,7 @@ export function UsersPage() {
             />
           </div>
           <span className="shrink-0 text-xs font-medium text-slate-500">
-            <strong className="text-[#172b43] dark:text-slate-200">{visible.length}</strong> shown
+            <strong className="text-slate-900 dark:text-white">{visible.length}</strong> shown
           </span>
         </div>
       </div>
@@ -267,10 +268,10 @@ export function UsersPage() {
       {!visible.length ? (
         <EmptyState title="No team members found" description="Try changing your search or role filter." />
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-700 dark:bg-[#182230]">
+        <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-white/[0.08] dark:bg-[#0A0A0D]">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-left text-sm">
-              <thead className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-300">
+              <thead className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300">
                 <tr>
                   <th className="px-5 py-3.5">Member</th>
                   <th className="px-4 py-3.5">Email</th>
@@ -285,7 +286,7 @@ export function UsersPage() {
                   const assignedProjects = projectCountByUser.get(person.id) ?? 0
                   const isUpdating = saving === person.id
                   return (
-                    <tr key={person.id} className="transition hover:bg-slate-50/80 dark:hover:bg-[#202d42]/50">
+                    <tr key={person.id} className="transition hover:bg-slate-50/80 dark:hover:bg-white/[0.05]">
                       <td className="px-5 py-3.5">
                         <div className="flex items-center gap-3">
                           {person.avatar_url ? (
@@ -300,7 +301,7 @@ export function UsersPage() {
                             </span>
                           )}
                           <div className="min-w-0">
-                            <p className="truncate font-semibold text-[#172b43] dark:text-slate-100">{person.full_name}</p>
+                            <p className="truncate font-semibold text-slate-900 dark:text-white">{person.full_name}</p>
                             <p className="text-[11px] text-slate-400">
                               Joined {new Date(person.created_at).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}
                             </p>
@@ -312,7 +313,7 @@ export function UsersPage() {
                         <UserRoleBadge person={person} />
                       </td>
                       <td className="px-4 py-3.5">
-                        <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-1 text-xs font-semibold tabular-nums text-slate-600 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-300">
+                        <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-1 text-xs font-semibold tabular-nums text-slate-600 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-300">
                           <FolderKanban size={12} className="text-slate-400" />
                           {assignedProjects}
                         </span>
@@ -328,8 +329,8 @@ export function UsersPage() {
                           {isUpdating && <LoaderCircle size={14} className="animate-spin text-indigo-600" />}
                           <select
                             aria-label={`Role for ${person.full_name}`}
-                            className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none transition hover:border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 disabled:opacity-50 dark:border-slate-700 dark:bg-[#202d42] dark:text-slate-200"
-                            value={person.custom_role_id ? `custom:${person.custom_role_id}` : person.role}
+                            className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none transition hover:border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 disabled:opacity-50 dark:border-white/[0.08] dark:bg-[#0E0E12] dark:text-slate-200"
+                            value={person.custom_role_id ? `custom:${person.custom_role_id}` : normalizeRole(person.role)}
                             disabled={isUpdating}
                             onChange={(e) => updateRole(person, e.target.value)}
                           >

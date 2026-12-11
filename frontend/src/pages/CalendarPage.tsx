@@ -11,7 +11,7 @@ type CalendarTask = {
   project_id: string
   due_date: string | null
   status: TaskStatus
-  project?: { project_name: string }[] | null
+  project?: { project_name: string }[] | { project_name: string } | null
 }
 
 type CalendarProject = {
@@ -41,7 +41,13 @@ function weekDays(weekStart: Date) {
 }
 
 function formatDate(date: string, options: Intl.DateTimeFormatOptions) {
-  return new Date(`${date}T00:00:00`).toLocaleDateString(undefined, options)
+  const parsed = new Date(date.includes('T') ? date : `${date}T00:00:00`)
+  return Number.isNaN(parsed.getTime()) ? date : parsed.toLocaleDateString(undefined, options)
+}
+
+function getTaskProjectName(project: CalendarTask['project']) {
+  if (!project) return 'Project'
+  return (Array.isArray(project) ? project[0]?.project_name : project.project_name) ?? 'Project'
 }
 
 export function CalendarPage() {
@@ -159,7 +165,7 @@ export function CalendarPage() {
         id: `task-${task.id}`,
         date: task.due_date as string,
         title: task.title,
-        subtitle: task.project?.[0]?.project_name ?? 'Project',
+        subtitle: getTaskProjectName(task.project),
         kind: 'task' as const,
         status: task.status,
         href: `/tasks?task=${task.id}`,
@@ -189,7 +195,7 @@ export function CalendarPage() {
 
   const availableProjects = useMemo(() => {
     const result = new Map<string, string>()
-    for (const task of tasks) result.set(task.project_id, task.project?.[0]?.project_name ?? 'Project')
+    for (const task of tasks) result.set(task.project_id, getTaskProjectName(task.project))
     for (const project of projects) result.set(project.id, project.project_name)
     return [...result.entries()]
   }, [projects, tasks])
@@ -238,7 +244,7 @@ export function CalendarPage() {
       {/* Page Header */}
       <div className="flex flex-col justify-between gap-4 xl:flex-row xl:items-end">
         <div>
-          <h1 className="text-[1.7rem] font-semibold leading-8 tracking-[-.03em] text-[#172b43] dark:text-slate-100">
+          <h1 className="text-[1.7rem] font-semibold leading-8 tracking-[-.03em] text-slate-900 dark:text-white">
             Calendar
           </h1>
           <p className="mt-1.5 max-w-xl text-sm leading-6 text-slate-500 dark:text-slate-400">
@@ -251,7 +257,7 @@ export function CalendarPage() {
           <div
             role="tablist"
             aria-label="Calendar view mode"
-            className="inline-flex rounded-xl border border-slate-200/80 bg-white p-1 shadow-xs dark:border-slate-700 dark:bg-[#182230]"
+            className="inline-flex rounded-xl border border-slate-200/80 bg-white p-1 shadow-xs dark:border-white/[0.08] dark:bg-[#0A0A0D]"
           >
             <button
               type="button"
@@ -260,8 +266,8 @@ export function CalendarPage() {
               onClick={() => switchViewMode('month')}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 viewMode === 'month'
-                  ? 'bg-[#172b43] text-white shadow-xs dark:bg-indigo-600'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-[#222f40]'
+                  ? 'bg-[#0F172A] text-white shadow-xs dark:bg-white dark:text-[#050507]'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/[0.05]'
               }`}
             >
               Month
@@ -273,8 +279,8 @@ export function CalendarPage() {
               onClick={() => switchViewMode('week')}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 viewMode === 'week'
-                  ? 'bg-[#172b43] text-white shadow-xs dark:bg-indigo-600'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-[#222f40]'
+                  ? 'bg-[#0F172A] text-white shadow-xs dark:bg-white dark:text-[#050507]'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/[0.05]'
               }`}
             >
               Week
@@ -298,7 +304,7 @@ export function CalendarPage() {
           <button
             type="button"
             onClick={jumpToToday}
-            className="inline-flex h-10 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 bg-white px-3.5 text-xs font-semibold text-[#172b43] shadow-xs transition hover:border-indigo-200 hover:bg-indigo-50/50 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-500/15 dark:border-slate-700 dark:bg-[#182230] dark:text-slate-200"
+            className="inline-flex h-10 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 bg-white px-3.5 text-xs font-semibold text-slate-900 shadow-xs transition hover:border-indigo-200 hover:bg-indigo-50/50 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-500/15 dark:border-white/[0.08] dark:bg-[#0A0A0D] dark:text-slate-200 dark:hover:border-white/[0.18] dark:hover:bg-white/[0.06] dark:hover:text-white"
           >
             Today
           </button>
@@ -312,12 +318,12 @@ export function CalendarPage() {
         {summary.map(({ label, value, caption, icon: Icon, iconTone }) => (
           <div
             key={label}
-            className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition hover:border-indigo-200 dark:border-slate-700 dark:bg-[#182230]"
+            className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition hover:border-indigo-200 dark:border-white/[0.08] dark:bg-[#0A0A0D]"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">{label}</p>
-                <p className="mt-2 text-3xl font-bold tabular-nums text-[#172b43] dark:text-slate-100">{value}</p>
+                <p className="mt-2 text-3xl font-bold tabular-nums text-slate-900 dark:text-white">{value}</p>
               </div>
               <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${iconTone}`}>
                 <Icon size={18} />
@@ -330,27 +336,27 @@ export function CalendarPage() {
 
       {/* Main Scheduler + Selected Day Panel */}
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
-        <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-700 dark:bg-[#182230]">
-          <div className="flex flex-col justify-between gap-4 border-b border-slate-200/80 px-4 py-4 sm:flex-row sm:items-center sm:px-5 dark:border-slate-700">
+        <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-white/[0.08] dark:bg-[#0A0A0D]">
+          <div className="flex flex-col justify-between gap-4 border-b border-slate-200/80 px-4 py-4 sm:flex-row sm:items-center sm:px-5 dark:border-white/[0.08]">
             <div className="flex items-center gap-3">
-              <div className="flex items-center rounded-xl border border-slate-200/80 bg-slate-50/60 p-1 dark:border-slate-700 dark:bg-[#202d42]">
+              <div className="flex items-center rounded-xl border border-slate-200/80 bg-slate-50/60 p-1 dark:border-white/[0.08] dark:bg-[#0E0E12]">
                 <button
                   aria-label={viewMode === 'week' ? 'Previous week' : 'Previous month'}
                   onClick={() => stepRange(-1)}
-                  className="rounded-lg p-1.5 text-slate-500 transition hover:bg-white hover:text-[#172b43] hover:shadow-xs dark:text-slate-300 dark:hover:bg-[#182230]"
+                  className="rounded-lg p-1.5 text-slate-500 transition hover:bg-white hover:text-slate-900 hover:shadow-xs dark:text-slate-300 dark:hover:bg-[#182230] dark:hover:text-white"
                 >
                   <ChevronLeft size={17} />
                 </button>
                 <button
                   aria-label={viewMode === 'week' ? 'Next week' : 'Next month'}
                   onClick={() => stepRange(1)}
-                  className="rounded-lg p-1.5 text-slate-500 transition hover:bg-white hover:text-[#172b43] hover:shadow-xs dark:text-slate-300 dark:hover:bg-[#182230]"
+                  className="rounded-lg p-1.5 text-slate-500 transition hover:bg-white hover:text-slate-900 hover:shadow-xs dark:text-slate-300 dark:hover:bg-[#182230] dark:hover:text-white"
                 >
                   <ChevronRight size={17} />
                 </button>
               </div>
               <div>
-                <h2 className="text-base font-bold tracking-tight text-[#172b43] sm:text-lg dark:text-slate-100">
+                <h2 className="text-base font-bold tracking-tight text-slate-900 dark:text-white sm:text-lg">
                   {rangeHeading}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -371,18 +377,18 @@ export function CalendarPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-7 gap-px border-b border-slate-200/80 bg-slate-200/70 dark:border-slate-700 dark:bg-slate-700">
+          <div className="grid grid-cols-7 gap-px border-b border-slate-200/80 bg-slate-200/70 dark:border-white/[0.08] dark:bg-[#0E0E12]">
             {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => (
               <span
                 key={day}
-                className="bg-slate-50/90 px-1 py-2.5 text-center text-[10px] font-bold uppercase tracking-[.12em] text-slate-400 sm:text-[11px] dark:bg-[#202d42] dark:text-slate-400"
+                className="bg-slate-50/90 px-1 py-2.5 text-center text-[10px] font-bold uppercase tracking-[.12em] text-slate-400 sm:text-[11px] dark:bg-[#0E0E12] dark:text-slate-400"
               >
                 {day}
               </span>
             ))}
           </div>
 
-          <div className="grid grid-cols-7 gap-px bg-slate-200/70 dark:bg-slate-700">
+          <div className="grid grid-cols-7 gap-px bg-slate-200/70 dark:bg-[#0E0E12]">
             {days.map((day) => {
               const key = dateKey(day)
               const dayEvents = eventsByDate.get(key) ?? []
@@ -399,10 +405,14 @@ export function CalendarPage() {
                   }}
                   aria-label={`${day.toLocaleDateString()}, ${dayEvents.length} events`}
                   aria-pressed={isSelected}
-                  className={`group flex flex-col bg-white px-1.5 py-2 text-left transition hover:bg-indigo-50/35 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 sm:px-2.5 sm:py-2.5 dark:bg-[#182230] dark:hover:bg-[#202d42]/70 ${
+                  className={`group flex flex-col px-1.5 py-2 text-left transition hover:bg-indigo-50/35 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 sm:px-2.5 sm:py-2.5 dark:hover:bg-white/[0.05] ${
                     viewMode === 'week' ? 'min-h-44 sm:min-h-72' : 'min-h-20 sm:min-h-28'
-                  } ${!isCurrentMonth ? 'bg-slate-50/70 text-slate-300 dark:bg-[#131b26] dark:text-slate-600' : 'text-slate-700 dark:text-slate-200'} ${
-                    isSelected ? 'bg-indigo-50/55 shadow-[inset_0_0_0_1.5px_#6366f1] dark:bg-indigo-950/30' : ''
+                  } ${
+                    isSelected
+                      ? 'bg-indigo-50/55 text-slate-800 shadow-[inset_0_0_0_1.5px_#6366f1] dark:bg-indigo-950/30 dark:text-white'
+                      : !isCurrentMonth
+                        ? 'bg-slate-50/70 text-slate-300 dark:bg-[#0A0A0D] dark:text-slate-600'
+                        : 'bg-white text-slate-700 dark:bg-[#0A0A0D] dark:text-slate-200'
                   }`}
                 >
                   <div className="flex w-full items-center justify-between gap-1">
@@ -473,8 +483,8 @@ export function CalendarPage() {
         </section>
 
         {/* Selected Day Side Panel */}
-        <aside className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-700 dark:bg-[#182230]">
-          <div className="border-b border-slate-200/80 bg-slate-50/80 px-5 py-5 dark:border-slate-700 dark:bg-[#202d42]">
+        <aside className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-white/[0.08] dark:bg-[#0A0A0D]">
+          <div className="border-b border-slate-200/80 bg-slate-50/80 px-5 py-5 dark:border-white/[0.08] dark:bg-[#0E0E12]">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
@@ -487,18 +497,18 @@ export function CalendarPage() {
                     </span>
                   )}
                 </div>
-                <h2 className="mt-1.5 text-xl font-bold leading-tight text-[#172b43] dark:text-slate-100">
+                <h2 className="mt-1.5 text-xl font-bold leading-tight text-slate-900 dark:text-white">
                   {formatDate(selectedDate, { weekday: 'long' })}
                 </h2>
                 <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
                   {formatDate(selectedDate, { month: 'long', day: 'numeric', year: 'numeric' })}
                 </p>
               </div>
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-slate-200/80 bg-white text-indigo-600 shadow-xs dark:border-slate-700 dark:bg-[#182230] dark:text-indigo-300">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-slate-200/80 bg-white text-indigo-600 shadow-xs dark:border-white/[0.08] dark:bg-[#0A0A0D] dark:text-indigo-300">
                 <CalendarDays size={19} />
               </span>
             </div>
-            <p className="mt-4 inline-flex rounded-full border border-slate-200/80 bg-white px-3 py-1 text-xs font-semibold text-slate-600 shadow-2xs dark:border-slate-700 dark:bg-[#182230] dark:text-slate-300">
+            <p className="mt-4 inline-flex rounded-full border border-slate-200/80 bg-white px-3 py-1 text-xs font-semibold text-slate-600 shadow-2xs dark:border-white/[0.08] dark:bg-[#0A0A0D] dark:text-slate-300">
               {selectedEvents.length} scheduled {selectedEvents.length === 1 ? 'item' : 'items'}
             </p>
           </div>
@@ -510,7 +520,7 @@ export function CalendarPage() {
                   <Link
                     key={event.id}
                     to={event.href}
-                    className="group flex items-start gap-3 rounded-xl border border-slate-200/80 bg-white p-3.5 transition hover:border-indigo-200 hover:bg-indigo-50/30 dark:border-slate-700 dark:bg-[#1b2635]/60 dark:hover:bg-[#202d42]"
+                    className="group flex items-start gap-3 rounded-xl border border-slate-200/80 bg-white p-3.5 transition hover:border-indigo-200 hover:bg-indigo-50/30 dark:border-white/[0.08] dark:bg-[#0A0A0D] dark:hover:bg-white/[0.05]"
                   >
                     <span
                       className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-lg ${
@@ -522,7 +532,7 @@ export function CalendarPage() {
                       {event.kind === 'project' ? <BriefcaseBusiness size={16} /> : <Clock3 size={16} />}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-semibold text-[#172b43] dark:text-slate-100">
+                      <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">
                         {event.title}
                       </span>
                       <span className="mt-0.5 block truncate text-xs text-slate-500 dark:text-slate-400">
@@ -541,10 +551,10 @@ export function CalendarPage() {
               </div>
             ) : (
               <div className="flex min-h-48 flex-col items-center justify-center px-3 text-center">
-                <span className="grid h-12 w-12 place-items-center rounded-2xl border border-slate-200/80 bg-slate-50 text-slate-400 dark:border-slate-700 dark:bg-[#202d42]">
+                <span className="grid h-12 w-12 place-items-center rounded-2xl border border-slate-200/80 bg-slate-50 text-slate-400 dark:border-white/[0.08] dark:bg-[#0E0E12]">
                   <CalendarDays size={21} />
                 </span>
-                <h3 className="mt-3 text-sm font-semibold text-[#172b43] dark:text-slate-100">Nothing scheduled</h3>
+                <h3 className="mt-3 text-sm font-semibold text-slate-900 dark:text-white">Nothing scheduled</h3>
                 <p className="mt-1 max-w-xs text-xs leading-5 text-slate-500 dark:text-slate-400">
                   No accessible task due dates or project deadlines fall on this day.
                 </p>

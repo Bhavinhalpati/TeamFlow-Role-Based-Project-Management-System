@@ -49,6 +49,23 @@ describe('hasPermission', () => {
   it('always grants the built-in administrator role', () => {
     expect(hasPermission(profile({ role: 'admin' }), 'tasks.delete')).toBe(true)
   })
+
+  it('normalizes case-variant and alias role names without crashing', () => {
+    expect(hasPermission(profile({ role: 'Admin' as Profile['role'] }), 'tasks.delete')).toBe(true)
+    expect(hasPermission(profile({ role: 'Project Manager' as Profile['role'] }), 'tasks.manage')).toBe(true)
+    expect(hasPermission(profile({ role: 'project_manager' as Profile['role'] }), 'tasks.assign')).toBe(true)
+    expect(hasPermission(profile({ role: 'unknown_role' as Profile['role'] }), 'tasks.view')).toBe(true)
+    expect(hasPermission(profile({ role: 'unknown_role' as Profile['role'] }), 'tasks.manage')).toBe(false)
+    expect(getRoleName(profile({ role: 'Project Manager' as Profile['role'] }))).toBe('Project manager')
+  })
+
+  it('handles null custom role permissions safely', () => {
+    const custom = profile({
+      custom_role_id: 'role-1',
+      custom_role: { id: 'role-1', name: 'Empty', description: '', permissions: null as unknown as [] },
+    })
+    expect(hasPermission(custom, 'tasks.view')).toBe(false)
+  })
 })
 
 describe('getRoleName', () => {

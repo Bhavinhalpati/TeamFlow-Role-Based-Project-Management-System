@@ -58,11 +58,20 @@ const builtInPermissions: Record<Profile['role'], CustomPermission[]> = {
   ],
 }
 
+export function normalizeRole(role: string | null | undefined): Profile['role'] {
+  const value = (role ?? '').trim().toLowerCase()
+  if (value === 'admin' || value === 'administrator') return 'admin'
+  if (value === 'manager' || value === 'project_manager' || value === 'project manager') return 'manager'
+  return 'developer'
+}
+
 export function hasPermission(profile: Profile | null | undefined, permission: CustomPermission) {
   if (!profile) return false
-  if (profile.role === 'admin') return true
-  if (profile.custom_role_id) return profile.custom_role?.permissions.includes(permission) ?? false
-  return (profile.role_permissions ?? builtInPermissions[profile.role]).includes(permission)
+  const normalizedRole = normalizeRole(profile.role)
+  if (normalizedRole === 'admin') return true
+  if (profile.custom_role_id) return profile.custom_role?.permissions?.includes(permission) ?? false
+  const permissions = profile.role_permissions ?? builtInPermissions[normalizedRole]
+  return permissions?.includes(permission) ?? false
 }
 
 export function getRoleName(profile: Profile | null | undefined) {
@@ -72,5 +81,5 @@ export function getRoleName(profile: Profile | null | undefined) {
     admin: 'Administrator',
     manager: 'Project manager',
     developer: 'Developer',
-  }[profile.role]
+  }[normalizeRole(profile.role)]
 }

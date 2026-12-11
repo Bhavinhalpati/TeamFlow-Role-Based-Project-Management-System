@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
+import { normalizeRole } from '../lib/permissions'
 import { isSupabaseConfigured, requireSupabaseConfig, supabase } from '../lib/supabase'
 import type { Profile } from '../types'
 import { AuthContext, type AuthContextValue } from './auth-context'
@@ -23,12 +24,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (requestId === profileRequest.current) setProfile(null)
       return
     }
-    const rolePermissions = data.role === 'admin'
+    const normalizedRole = normalizeRole(data.role)
+    const rolePermissions = normalizedRole === 'admin'
       ? null
-      : await supabase.from('built_in_role_permissions').select('permissions').eq('role', data.role).maybeSingle()
+      : await supabase.from('built_in_role_permissions').select('permissions').eq('role', normalizedRole).maybeSingle()
     if (rolePermissions?.error && !['42P01', 'PGRST205'].includes(rolePermissions.error.code ?? '')) throw rolePermissions.error
     if (requestId === profileRequest.current) {
-      setProfile({ ...data, role_permissions: rolePermissions?.data?.permissions } as Profile)
+      setProfile({ ...data, role: normalizedRole, role_permissions: rolePermissions?.data?.permissions } as Profile)
     }
   }, [])
 
@@ -52,6 +54,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           console.error('Unable to load profile:', profileError)
         }
       }
+      if (active) setLoading(false)
+    }).catch((sessionError: unknown) => {
+      console.error('Unable to restore session:', sessionError)
       if (active) setLoading(false)
     })
 

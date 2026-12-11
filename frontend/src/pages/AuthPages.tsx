@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import {
   AlertCircle,
@@ -10,71 +10,23 @@ import {
   Lock,
   LockKeyhole,
   Mail,
-  RefreshCw,
   ShieldCheck,
   Sparkles,
-  Terminal,
   User,
   Workflow,
 } from 'lucide-react'
 import { getSupabaseErrorMessage, supabase, isSupabaseConfigured } from '../lib/supabase'
 import { useAuth } from '../contexts/useAuth'
 
-type PreviewRoleId = 'admin' | 'manager' | 'teammate'
-
-const ROLE_PREVIEW_OPTIONS: {
-  id: PreviewRoleId
-  role: string
-  scope: string
-  previewLine: string
-  dotClass: string
-  badgeClass: string
-  barToneClass: string
-}[] = [
-  {
-    id: 'admin',
-    role: 'Admin',
-    scope: 'Full Access',
-    previewLine: 'Admin: Full RBAC Matrix & Audit Logs unlocked',
-    dotClass: 'bg-emerald-400',
-    badgeClass: 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300',
-    barToneClass: 'text-emerald-300',
-  },
-  {
-    id: 'manager',
-    role: 'Project Manager',
-    scope: 'Manage Sprints',
-    previewLine: 'Project Manager: Sprint Velocity & Workload AI unlocked',
-    dotClass: 'bg-indigo-400',
-    badgeClass: 'border-indigo-400/30 bg-indigo-500/15 text-indigo-200',
-    barToneClass: 'text-indigo-200',
-  },
-  {
-    id: 'teammate',
-    role: 'Teammate',
-    scope: 'Collaborate',
-    previewLine: 'Teammate: Assigned Tasks & Scoped AI unlocked',
-    dotClass: 'bg-cyan-400',
-    badgeClass: 'border-cyan-400/30 bg-cyan-500/15 text-cyan-200',
-    barToneClass: 'text-cyan-200',
-  },
-]
-
-const SECURITY_TRUST_ITEMS = [
-  { icon: LockKeyhole, label: 'Granular RBAC' },
-  { icon: RefreshCw, label: 'Real-time Sync' },
-  { icon: Sparkles, label: 'AI-Assisted' },
-]
-
 const authInputClass =
-  'w-full rounded-xl border border-white/10 bg-[#05070E]/80 py-2.5 pl-10 pr-3.5 text-sm text-white outline-none transition-all placeholder:text-slate-500 hover:border-white/20 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20'
+  'w-full rounded-xl border border-slate-200/95 bg-slate-50/70 py-2.5 pl-10 pr-3.5 text-sm text-[#0F172A] outline-none transition-all placeholder:text-slate-400 hover:border-slate-300 hover:bg-white focus:border-indigo-600 focus:bg-white focus:ring-2 focus:ring-indigo-600/15 [&:-webkit-autofill]:shadow-[inset_0_0_0_1000px_#f8fafc] [&:-webkit-autofill]:[-webkit-text-fill-color:#0F172A]'
 
 const authSubmitButtonClass =
-  'group relative inline-flex min-h-11 w-full items-center justify-center gap-2 overflow-hidden rounded-xl bg-white px-5 py-3 text-sm font-semibold text-[#05070E] shadow-[0_0_25px_rgba(255,255,255,0.18)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-slate-100 hover:shadow-[0_0_32px_rgba(255,255,255,0.28)] active:scale-[0.98] active:translate-y-0 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-400/35 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 disabled:active:scale-100 motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100'
+  'group relative inline-flex min-h-11 w-full items-center justify-center gap-2 overflow-hidden rounded-full bg-[#0F172A] px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-slate-900/15 transition-all duration-200 hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-xl hover:shadow-slate-900/20 active:scale-[0.98] active:translate-y-0 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#0F172A]/20 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 disabled:active:scale-100 motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100'
 
 function AuthField({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="block space-y-2 text-xs font-medium text-slate-300">
+    <label className="block space-y-1.5 text-xs font-semibold text-slate-700">
       <span>{label}</span>
       {children}
     </label>
@@ -85,9 +37,9 @@ function AuthErrorBanner({ message }: { message: string }) {
   return (
     <div
       role="alert"
-      className="flex items-start gap-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs leading-5 text-rose-200"
+      className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs leading-5 text-rose-700"
     >
-      <AlertCircle size={15} className="mt-0.5 shrink-0 text-rose-400" />
+      <AlertCircle size={15} className="mt-0.5 shrink-0 text-rose-600" />
       <span>{message}</span>
     </div>
   )
@@ -100,7 +52,7 @@ function getPasswordStrength(password: string): {
   textColor: string
 } {
   if (!password) {
-    return { score: 0, label: 'Minimum 8 characters', barColor: 'bg-white/10', textColor: 'text-slate-500' }
+    return { score: 0, label: 'Minimum 8 characters', barColor: 'bg-slate-200', textColor: 'text-slate-400' }
   }
   let checks = 0
   if (password.length >= 8) checks += 1
@@ -109,27 +61,12 @@ function getPasswordStrength(password: string): {
 
   const score = Math.max(1, Math.min(3, checks)) as 1 | 2 | 3
   if (score === 1) {
-    return {
-      score: 1,
-      label: 'Weak',
-      barColor: 'bg-rose-500 shadow-[0_0_12px_rgba(244,63,94,0.5)]',
-      textColor: 'text-rose-400',
-    }
+    return { score: 1, label: 'Weak', barColor: 'bg-rose-500', textColor: 'text-rose-600' }
   }
   if (score === 2) {
-    return {
-      score: 2,
-      label: 'Medium',
-      barColor: 'bg-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.45)]',
-      textColor: 'text-amber-300',
-    }
+    return { score: 2, label: 'Medium', barColor: 'bg-amber-500', textColor: 'text-amber-600' }
   }
-  return {
-    score: 3,
-    label: 'Strong',
-    barColor: 'bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.5)]',
-    textColor: 'text-emerald-300',
-  }
+  return { score: 3, label: 'Strong', barColor: 'bg-emerald-500', textColor: 'text-emerald-600' }
 }
 
 function IconInput({
@@ -146,7 +83,7 @@ function IconInput({
       <Icon
         size={15}
         aria-hidden="true"
-        className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500"
+        className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
       />
       <input className={`${authInputClass} ${trailing ? 'pr-10' : ''} ${className}`} {...props} />
       {trailing}
@@ -192,7 +129,7 @@ function PasswordField({
               onClick={() => setVisible((prev) => !prev)}
               aria-label={visible ? 'Hide password' : 'Show password'}
               aria-pressed={visible}
-              className="absolute right-2.5 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-lg text-slate-400 transition hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+              className="absolute right-2.5 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-[#0F172A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/30"
             >
               {visible ? <EyeOff size={15} /> : <Eye size={15} />}
             </button>
@@ -208,7 +145,7 @@ function PasswordField({
               return (
                 <span
                   key={step}
-                  className={`relative block overflow-hidden rounded-full bg-white/[0.08] transition-[height] duration-300 ease-out motion-reduce:transition-none ${
+                  className={`relative block overflow-hidden rounded-full bg-slate-200/80 transition-[height] duration-300 ease-out motion-reduce:transition-none ${
                     active ? 'h-1.5' : 'h-1'
                   }`}
                 >
@@ -228,6 +165,201 @@ function PasswordField({
         </div>
       )}
     </div>
+  )
+}
+
+function usePrefersReducedMotion() {
+  const [reduced, setReduced] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  )
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = (event: MediaQueryListEvent) => setReduced(event.matches)
+    mediaQuery.addEventListener('change', onChange)
+    return () => mediaQuery.removeEventListener('change', onChange)
+  }, [])
+
+  return reduced
+}
+
+/**
+ * GPU-accelerated 3D volumetric wave & flowing particle ribbon mesh
+ * behind the light-mode login and register screens.
+ */
+function AuthVolumetricCanvas({ reducedMotion }: { reducedMotion: boolean }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const mouseRef = useRef({ x: 0, y: 0, targetX: 0, targetY: 0 })
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    const particles: {
+      u: number
+      v: number
+      isRibbon: boolean
+      jitter: number
+      size: number
+      indigo: boolean
+    }[] = []
+
+    // Flowing 3D undulating surface grid
+    const cols = 48
+    const rows = 24
+    for (let r = 0; r < rows; r += 1) {
+      const v = r / (rows - 1)
+      for (let c = 0; c < cols; c += 1) {
+        const u = (c / (cols - 1)) * 2 - 1
+        particles.push({
+          u,
+          v,
+          isRibbon: false,
+          jitter: ((r * 13 + c * 7) % 17) / 17 - 0.5,
+          size: (r + c) % 4 === 0 ? 1.7 : 1.15,
+          indigo: (r + c) % 3 === 0,
+        })
+      }
+    }
+
+    // Sweeping 3D orbital torus ribbon arch behind the two columns
+    const ribbonRings = 34
+    const ribbonSegs = 20
+    for (let r = 0; r < ribbonRings; r += 1) {
+      const v = (r / ribbonRings) * Math.PI * 2
+      for (let s = 0; s < ribbonSegs; s += 1) {
+        const u = (s / ribbonSegs) * Math.PI * 2
+        particles.push({
+          u,
+          v,
+          isRibbon: true,
+          jitter: ((r * 7 + s * 11) % 13) / 13 - 0.5,
+          size: s % 3 === 0 ? 1.55 : 1.05,
+          indigo: (r + s) % 2 === 0,
+        })
+      }
+    }
+
+    const resize = () => {
+      const parent = canvas.parentElement
+      if (!parent) return
+      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      const width = parent.clientWidth
+      const height = parent.clientHeight
+      canvas.width = Math.max(1, Math.floor(width * dpr))
+      canvas.height = Math.max(1, Math.floor(height * dpr))
+      canvas.style.width = `${width}px`
+      canvas.style.height = `${height}px`
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    }
+
+    resize()
+    window.addEventListener('resize', resize, { passive: true })
+
+    const onMouseMove = (event: globalThis.MouseEvent) => {
+      const rect = canvas.getBoundingClientRect()
+      if (!rect.width || !rect.height) return
+      mouseRef.current.targetX = ((event.clientX - rect.left) / rect.width - 0.5) * 2
+      mouseRef.current.targetY = ((event.clientY - rect.top) / rect.height - 0.5) * 2
+    }
+    window.addEventListener('mousemove', onMouseMove, { passive: true })
+
+    let rafId = 0
+    const startTime = performance.now()
+
+    const renderFrame = (now: number) => {
+      const width = canvas.clientWidth
+      const height = canvas.clientHeight
+      if (!width || !height) {
+        if (!reducedMotion) rafId = window.requestAnimationFrame(renderFrame)
+        return
+      }
+
+      const elapsed = reducedMotion ? 1.0 : (now - startTime) * 0.001
+      const m = mouseRef.current
+      m.x += (m.targetX - m.x) * 0.05
+      m.y += (m.targetY - m.y) * 0.05
+
+      ctx.clearRect(0, 0, width, height)
+
+      const fov = 520
+      const centerX = width * 0.5 + m.x * 20
+      const centerY = height * 0.52 + m.y * 12
+
+      for (const p of particles) {
+        let px = 0
+        let py = 0
+        let pz = 0
+        let alpha = 0
+
+        if (p.isRibbon) {
+          const majorR = Math.min(width, 1320) * 0.34
+          const minorR = 52
+          const spin = p.v + elapsed * 0.24 + m.x * 0.18
+          const twist = p.u + spin * 2
+          const ringX = (majorR + minorR * Math.cos(twist)) * Math.cos(spin)
+          const ringY = minorR * Math.sin(twist) * 1.4 + Math.sin(spin * 2 + elapsed * 0.6) * 48
+          const ringZ = (majorR + minorR * Math.cos(twist)) * Math.sin(spin)
+
+          // Tilt the orbital ribbon slightly in 3D space
+          const tilt = 0.42 + m.y * 0.08
+          px = ringX + p.jitter * 6
+          py = ringY * Math.cos(tilt) - ringZ * Math.sin(tilt) - height * 0.04
+          pz = ringY * Math.sin(tilt) + ringZ * Math.cos(tilt) + 260
+
+          const depthFactor = Math.max(0.12, Math.min(1, (540 - pz) / 480))
+          alpha = Math.min(0.42, depthFactor * 0.42)
+        } else {
+          // Sweeping 3D wave terrain across the lower/mid canvas
+          const spreadX = Math.max(width * 0.72, 620)
+          const depth = p.v
+          px = p.u * spreadX + m.x * 18 * (1 - depth)
+          pz = 80 + depth * 420
+          const wave =
+            Math.sin(p.u * 4.2 + elapsed * 0.85 + depth * 3.0) * 28 +
+            Math.cos(p.u * 2.4 - elapsed * 0.65) * 18
+          py = height * 0.14 + depth * 125 + wave + p.jitter * 6
+          alpha = Math.max(0.05, (1 - Math.abs(p.u) * 0.65) * (1 - depth * 0.55) * 0.32)
+        }
+
+        const perspective = fov / (fov + pz)
+        if (perspective <= 0) continue
+
+        const sx = centerX + px * perspective
+        const sy = centerY + py * perspective
+        if (sx < -12 || sx > width + 12 || sy < -12 || sy > height + 12) continue
+
+        const dotRadius = Math.max(0.65, p.size * perspective * 1.18)
+        ctx.beginPath()
+        ctx.arc(sx, sy, dotRadius, 0, Math.PI * 2)
+        ctx.fillStyle = p.indigo
+          ? `rgba(79, 70, 229, ${alpha.toFixed(3)})`
+          : `rgba(51, 65, 85, ${(alpha * 0.82).toFixed(3)})`
+        ctx.fill()
+      }
+
+      if (!reducedMotion) {
+        rafId = window.requestAnimationFrame(renderFrame)
+      }
+    }
+
+    rafId = window.requestAnimationFrame(renderFrame)
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId)
+      window.removeEventListener('resize', resize)
+      window.removeEventListener('mousemove', onMouseMove)
+    }
+  }, [reducedMotion])
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 -z-10 h-full w-full"
+    />
   )
 }
 
@@ -259,15 +391,13 @@ function AuthShell({
   activeTab?: 'login' | 'register'
   shakeCard?: boolean
 }) {
-  const [selectedPreviewRole, setSelectedPreviewRole] = useState<PreviewRoleId>('admin')
+  const reducedMotion = usePrefersReducedMotion()
   const location = useLocation()
   const locationState = location.state as { fromAuthTab?: 'login' | 'register' } | null
   const isModeSwitch = Boolean(locationState?.fromAuthTab && activeTab && locationState.fromAuthTab !== activeTab)
   const [pillTab, setPillTab] = useState<'login' | 'register'>(
     () => locationState?.fromAuthTab ?? activeTab ?? 'login',
   )
-
-  const activePreview = ROLE_PREVIEW_OPTIONS.find((item) => item.id === selectedPreviewRole) ?? ROLE_PREVIEW_OPTIONS[0]
 
   useEffect(() => {
     if (!activeTab) return
@@ -279,171 +409,128 @@ function AuthShell({
     const root = document.documentElement
     root.setAttribute('data-public-auth', '')
     root.classList.remove('dark')
-    root.style.colorScheme = 'dark'
+    root.style.colorScheme = 'light'
 
     return () => {
       root.removeAttribute('data-public-auth')
-      const savedTheme = window.localStorage.getItem('teamflow-theme')
-      root.classList.toggle('dark', savedTheme === 'dark')
-      root.style.colorScheme = savedTheme === 'dark' ? 'dark' : 'light'
+      try {
+        const savedTheme = window.localStorage.getItem('teamflow-theme')
+        root.classList.toggle('dark', savedTheme === 'dark')
+        root.style.colorScheme = savedTheme === 'dark' ? 'dark' : 'light'
+      } catch {
+        root.classList.remove('dark')
+        root.style.colorScheme = 'light'
+      }
     }
   }, [])
 
   return (
-    <main className="relative isolate flex min-h-screen flex-col justify-between overflow-x-clip bg-[#05070E] text-slate-100 selection:bg-indigo-500/30 selection:text-white">
-      {/* Unified Architectural Hairline Grid */}
+    <main className="relative isolate flex min-h-screen flex-col justify-between overflow-x-clip bg-[#FAFAFC] text-[#0F172A] selection:bg-indigo-500/15 selection:text-indigo-950">
+      {/* 3D Animated Volumetric Particle Wave & Orbital Ribbon Canvas */}
+      <AuthVolumetricCanvas reducedMotion={reducedMotion} />
+
+      {/* Subtle Light Architectural Hairline Grid */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 -z-20 bg-[linear-gradient(to_right,#ffffff06_1px,transparent_1px),linear-gradient(to_bottom,#ffffff06_1px,transparent_1px)] bg-[size:40px_40px] [mask-image:radial-gradient(ellipse_at_50%_40%,black_40%,transparent_90%)]"
+        className="pointer-events-none absolute inset-0 -z-20 bg-[linear-gradient(to_right,rgba(15,23,42,0.03)_1px,transparent_1px),linear-gradient(to_bottom,rgba(15,23,42,0.03)_1px,transparent_1px)] bg-[size:40px_40px] [mask-image:radial-gradient(ellipse_at_50%_40%,black_40%,transparent_90%)]"
       />
 
-      {/* Slow-Breathing Ambient Radial Indigo/Cyan Glows */}
+      {/* Slow-Breathing Soft Indigo/Sky Ambient Radial Glows */}
       <div
         aria-hidden="true"
-        className="teamflow-orb-drift pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_48%_45%_at_76%_48%,rgba(99,102,241,0.22),transparent_70%),radial-gradient(ellipse_40%_38%_at_22%_32%,rgba(34,211,238,0.11),transparent_72%)]"
+        className="teamflow-orb-drift pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_48%_45%_at_76%_48%,rgba(99,102,241,0.11),transparent_70%),radial-gradient(ellipse_40%_38%_at_22%_32%,rgba(56,189,248,0.09),transparent_72%)]"
       />
 
       {/* Top Navigation Row */}
-      <header className="relative z-10 mx-auto flex w-full max-w-7xl items-center justify-between px-5 pt-5 sm:px-8 lg:px-10">
+      <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-5 pt-5 sm:px-8">
         <Link
           to="/"
           aria-label="TeamFlow home"
-          className="group inline-flex items-center gap-2.5 rounded-xl text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+          className="group inline-flex items-center gap-2.5 rounded-full text-[#0F172A] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30"
         >
-          <span className="grid h-9 w-9 place-items-center rounded-xl border border-white/15 bg-gradient-to-b from-white/15 to-white/[0.04] text-indigo-300 shadow-[0_0_0_rgba(99,102,241,0)] transition duration-300 group-hover:border-indigo-400/40 group-hover:shadow-[0_0_24px_rgba(99,102,241,0.45)]">
+          <span className="grid h-9 w-9 place-items-center rounded-xl bg-[#0F172A] text-white shadow-sm transition duration-300 group-hover:bg-slate-800 group-hover:shadow-md">
             <Workflow size={18} strokeWidth={2.2} />
           </span>
-          <span className="text-base font-semibold tracking-tight text-white">TeamFlow</span>
+          <span className="text-base font-semibold tracking-tight text-[#0F172A]">TeamFlow</span>
         </Link>
 
         <Link
           to="/"
-          className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-4 py-1.5 text-xs font-medium text-slate-300 backdrop-blur-md transition hover:border-white/20 hover:bg-white/[0.08] hover:text-white active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+          className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/90 px-4 py-1.5 text-xs font-medium text-slate-600 shadow-2xs backdrop-blur-md transition hover:border-slate-300 hover:bg-white hover:text-[#0F172A] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30"
         >
           <ArrowLeft size={13} />
           Back to home
         </Link>
       </header>
 
-      {/* Main Two-Column Obsidian Showcase */}
-      <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 items-center px-5 py-6 sm:px-8 lg:px-10">
+      {/* Main Two-Column Light SaaS Showcase */}
+      <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 items-center px-5 py-6 sm:px-8">
         <div className="grid w-full items-center gap-8 lg:grid-cols-[1.06fr_0.94fr] lg:gap-12 xl:gap-16">
-          {/* Left Brand & Interactive Live Role Guardrail Console */}
+          {/* Left Editorial Brand Column */}
           <section
-            className={`hidden max-w-xl lg:block ${isModeSwitch ? '' : 'teamflow-fade-rise'}`}
+            className={`hidden max-w-lg lg:flex lg:flex-col lg:justify-center ${isModeSwitch ? '' : 'teamflow-fade-rise'}`}
             style={isModeSwitch ? undefined : { animationDelay: '50ms' }}
           >
-            <span className="relative inline-flex items-center gap-2 overflow-hidden rounded-full border border-indigo-400/25 bg-indigo-500/10 px-3.5 py-1 text-[10.5px] font-semibold tracking-[0.14em] text-indigo-200 backdrop-blur-md">
-              <span
-                aria-hidden="true"
-                className="teamflow-shimmer-sweep pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/25 to-transparent"
-              />
-              <Sparkles size={11} className="relative text-indigo-300" />
-              <span className="relative">TEAMFLOW AI 2.0 · ZERO-LEAKAGE RBAC</span>
-            </span>
+            <div>
+              <span className="relative inline-flex items-center gap-2 overflow-hidden rounded-full border border-indigo-200/90 bg-indigo-50/90 px-3.5 py-1 text-[10.5px] font-semibold tracking-[0.14em] text-indigo-700 shadow-2xs">
+                <span
+                  aria-hidden="true"
+                  className="teamflow-shimmer-sweep pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/60 to-transparent"
+                />
+                <Sparkles size={11} className="relative text-indigo-600" />
+                <span className="relative">TEAMFLOW AI 2.0 · ZERO-LEAKAGE RBAC</span>
+              </span>
+            </div>
 
-            <h2 className="mt-4 bg-gradient-to-b from-white to-slate-400 bg-clip-text text-[2.6rem] font-semibold leading-[1.06] tracking-[-0.04em] text-transparent xl:text-[3.1rem]">
-              Bring your team’s best work together.
+            <h2 className="mt-5 text-4xl font-semibold leading-[1.12] tracking-tight text-[#0F172A] lg:text-5xl">
+              Bring your team&rsquo;s best work together.
             </h2>
 
-            <p className="mt-3 max-w-md text-sm leading-6 text-slate-400">
+            <p className="mt-5 text-base leading-relaxed text-slate-500 lg:text-[17px]">
               Enterprise authentication backed by row-level permissions and scoped AI intelligence from the first click.
             </p>
 
-            {/* Interactive Glassmorphic Role-Based Workspace Preview Card */}
-            <div className="mt-6 rounded-2xl border border-white/10 bg-[#0B0F1A]/80 p-5 shadow-[0_0_50px_-12px_rgba(99,102,241,0.25)] backdrop-blur-xl">
-              <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
-                <div className="flex items-center gap-2">
-                  <span className="relative flex h-2.5 w-2.5">
-                    <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 motion-safe:animate-ping" />
-                    <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
-                  </span>
-                  <span className="text-xs font-semibold tracking-tight text-white">Role-Based Workspace</span>
-                </div>
-                <span className="rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
-                  LIVE RBAC
-                </span>
-              </div>
-
-              <div className="mt-3.5 space-y-2" role="group" aria-label="Preview role access on sign in">
-                {ROLE_PREVIEW_OPTIONS.map((pill) => {
-                  const isSelected = selectedPreviewRole === pill.id
-                  return (
-                    <button
-                      key={pill.id}
-                      type="button"
-                      onClick={() => setSelectedPreviewRole(pill.id)}
-                      aria-pressed={isSelected}
-                      className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2 text-left transition-all duration-200 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
-                        isSelected
-                          ? 'border-indigo-400/35 bg-white/[0.08] shadow-[0_0_24px_-8px_rgba(99,102,241,0.45)]'
-                          : 'border-white/[0.07] bg-white/[0.02] hover:border-white/15 hover:bg-white/[0.05]'
-                      }`}
-                    >
-                      <span className="inline-flex items-center gap-2.5 text-xs font-semibold text-white">
-                        <span className={`h-2 w-2 rounded-full ${pill.dotClass}`} />
-                        {pill.role}
-                      </span>
-                      <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${pill.badgeClass}`}>
-                        {pill.scope}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-
-              {/* Dynamic Live Role-Scoped Preview Bar */}
-              <div
-                aria-live="polite"
-                className="mt-3.5 flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#05070E]/90 px-3.5 py-2.5 text-xs transition-all duration-200"
-              >
-                <Terminal size={13} className="shrink-0 text-indigo-400" />
-                <span className={`truncate font-mono text-[11px] font-medium ${activePreview.barToneClass}`}>
-                  {activePreview.previewLine}
-                </span>
-              </div>
-
-              <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] pt-3">
-                {SECURITY_TRUST_ITEMS.map(({ icon: TrustIcon, label }) => (
-                  <span key={label} className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
-                    <TrustIcon size={12} className="text-indigo-300" />
-                    {label}
-                  </span>
-                ))}
-              </div>
-            </div>
+            {/* Delicate Hairline Divider + Trust Caption */}
+            <div
+              aria-hidden="true"
+              className="mt-7 h-px w-28 bg-gradient-to-r from-indigo-500/45 via-slate-300/70 to-transparent"
+            />
+            <p className="mt-4 inline-flex items-center gap-2 text-xs font-medium text-slate-500">
+              <LockKeyhole size={13} className="shrink-0 text-indigo-600" />
+              <span>Row-level security enforced across every workspace session.</span>
+            </p>
           </section>
 
-          {/* Right Glassmorphic Auth Card */}
+          {/* Right Elevated White Glassmorphic Auth Card */}
           <section className="flex w-full justify-center lg:justify-end">
             <div className="relative w-full max-w-md">
-              {/* Ambient Glow Directly Behind Form Card */}
+              {/* Soft Ambient Glow Directly Behind Card */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute -inset-6 -z-10 rounded-[32px] bg-[radial-gradient(circle_at_50%_20%,rgba(99,102,241,0.22),transparent_65%)] blur-2xl"
+                className="pointer-events-none absolute -inset-6 -z-10 rounded-[32px] bg-[radial-gradient(circle_at_50%_20%,rgba(99,102,241,0.14),transparent_65%)] blur-2xl"
               />
 
               <div
-                className={`relative overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0B0F1A]/90 p-6 shadow-[0_20px_70px_-15px_rgba(0,0,0,0.8)] backdrop-blur-2xl sm:p-7 ${
+                className={`relative overflow-hidden rounded-2xl border border-slate-200/90 bg-white/95 p-6 shadow-[0_24px_70px_-20px_rgba(15,23,42,0.14)] backdrop-blur-xl sm:p-7 ${
                   shakeCard ? 'teamflow-shake' : isModeSwitch ? '' : 'teamflow-fade-rise'
                 }`}
                 style={!shakeCard && !isModeSwitch ? { animationDelay: '90ms' } : undefined}
               >
-                {/* 1px Indigo-to-Cyan Top Border Highlight */}
+                {/* 1px Subtle Indigo-to-Sky Top Highlight */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-indigo-400/75 to-cyan-400/60"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-indigo-500/45 to-sky-400/35"
                 />
 
                 {activeTab && (
                   <div
                     role="tablist"
                     aria-label="Authentication view"
-                    className="relative mb-5 grid grid-cols-2 rounded-xl border border-white/[0.08] bg-[#05070E]/90 p-1"
+                    className="relative mb-5 grid grid-cols-2 rounded-full border border-slate-200/90 bg-slate-100/85 p-1"
                   >
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg border border-white/10 bg-white/[0.08] shadow-sm transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                      className="pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-full bg-white shadow-xs ring-1 ring-slate-200/70 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
                       style={{ transform: pillTab === 'register' ? 'translateX(100%)' : 'translateX(0%)' }}
                     />
                     <Link
@@ -451,8 +538,8 @@ function AuthShell({
                       state={{ fromAuthTab: activeTab }}
                       role="tab"
                       aria-selected={activeTab === 'login'}
-                      className={`relative z-10 rounded-lg py-2 text-center text-xs font-semibold transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
-                        activeTab === 'login' ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                      className={`relative z-10 rounded-full py-2 text-center text-xs font-semibold transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 ${
+                        activeTab === 'login' ? 'text-[#0F172A]' : 'text-slate-500 hover:text-[#0F172A]'
                       }`}
                     >
                       Sign in
@@ -462,8 +549,8 @@ function AuthShell({
                       state={{ fromAuthTab: activeTab }}
                       role="tab"
                       aria-selected={activeTab === 'register'}
-                      className={`relative z-10 rounded-lg py-2 text-center text-xs font-semibold transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
-                        activeTab === 'register' ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                      className={`relative z-10 rounded-full py-2 text-center text-xs font-semibold transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 ${
+                        activeTab === 'register' ? 'text-[#0F172A]' : 'text-slate-500 hover:text-[#0F172A]'
                       }`}
                     >
                       Create account
@@ -472,8 +559,8 @@ function AuthShell({
                 )}
 
                 <div key={activeTab ?? title} className={isModeSwitch ? 'teamflow-auth-switch' : ''}>
-                  <h1 className="text-2xl font-semibold tracking-tight text-white">{title}</h1>
-                  <p className="mt-1 text-xs leading-5 text-slate-400">{description}</p>
+                  <h1 className="text-2xl font-semibold tracking-tight text-[#0F172A]">{title}</h1>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">{description}</p>
 
                   {!isSupabaseConfigured && (
                     <div className="mt-4">
@@ -490,7 +577,7 @@ function AuthShell({
       </div>
 
       {/* Compact Footer Row */}
-      <footer className="relative z-10 mx-auto flex w-full max-w-7xl items-center justify-between px-5 pb-4 text-[11px] text-slate-500 sm:px-8 lg:px-10">
+      <footer className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-5 pb-4 text-[11px] text-slate-400 sm:px-8">
         <span>© 2026 TeamFlow Inc.</span>
         <span>Protected by Row-Level Security</span>
       </footer>
@@ -558,7 +645,7 @@ export function LoginPage() {
         />
 
         <div className="-mt-1 flex justify-end">
-          <Link className="text-xs font-medium text-indigo-300 transition hover:text-indigo-200" to="/forgot-password">
+          <Link className="text-xs font-semibold text-indigo-600 transition hover:text-indigo-500" to="/forgot-password">
             Forgot password?
           </Link>
         </div>
@@ -566,7 +653,7 @@ export function LoginPage() {
         <button type="submit" className={authSubmitButtonClass} disabled={busy || !isSupabaseConfigured}>
           <span
             aria-hidden="true"
-            className="teamflow-shimmer-sweep pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-indigo-200/35 to-transparent"
+            className="teamflow-shimmer-sweep pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/20 to-transparent"
           />
           {busy ? (
             <>
@@ -581,12 +668,12 @@ export function LoginPage() {
           )}
         </button>
 
-        <p className="pt-1 text-center text-xs text-slate-400">
+        <p className="pt-1 text-center text-xs text-slate-500">
           New to TeamFlow?{' '}
           <Link
             to="/register"
             state={{ fromAuthTab: 'login' }}
-            className="font-semibold text-indigo-300 transition hover:text-indigo-200 hover:underline"
+            className="font-semibold text-indigo-600 transition hover:text-indigo-500 hover:underline"
           >
             Create an account
           </Link>
@@ -646,7 +733,7 @@ export function RegisterPage() {
         {message && (
           <div
             role="status"
-            className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs leading-5 text-emerald-200"
+            className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs leading-5 text-emerald-700"
           >
             {message}
           </div>
@@ -686,15 +773,15 @@ export function RegisterPage() {
           showStrength
         />
 
-        <div className="flex items-start gap-2.5 rounded-xl border border-indigo-500/20 bg-indigo-500/10 p-3 text-xs leading-5 text-indigo-200">
-          <ShieldCheck size={15} className="mt-0.5 shrink-0 text-indigo-300" />
+        <div className="flex items-start gap-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/80 p-3 text-xs leading-5 text-indigo-950">
+          <ShieldCheck size={15} className="mt-0.5 shrink-0 text-indigo-600" />
           <span>New accounts are created as developers. An administrator can assign a different role.</span>
         </div>
 
         <button type="submit" className={authSubmitButtonClass} disabled={busy || !isSupabaseConfigured}>
           <span
             aria-hidden="true"
-            className="teamflow-shimmer-sweep pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-indigo-200/35 to-transparent"
+            className="teamflow-shimmer-sweep pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/20 to-transparent"
           />
           {busy ? (
             <>
@@ -709,12 +796,12 @@ export function RegisterPage() {
           )}
         </button>
 
-        <p className="pt-1 text-center text-xs text-slate-400">
+        <p className="pt-1 text-center text-xs text-slate-500">
           Already have an account?{' '}
           <Link
             to="/login"
             state={{ fromAuthTab: 'register' }}
-            className="font-semibold text-indigo-300 transition hover:text-indigo-200 hover:underline"
+            className="font-semibold text-indigo-600 transition hover:text-indigo-500 hover:underline"
           >
             Sign in
           </Link>
@@ -760,7 +847,7 @@ export function ForgotPasswordPage() {
       description="We'll send a secure password reset link to your email."
     >
       {sent ? (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs leading-5 text-emerald-200">
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs leading-5 text-emerald-700">
           If an account exists for that email, a reset link is on its way.
         </div>
       ) : (
@@ -790,7 +877,7 @@ export function ForgotPasswordPage() {
         </form>
       )}
       <Link
-        className="mt-5 flex items-center justify-center gap-2 text-xs font-semibold text-slate-400 transition hover:text-white"
+        className="mt-5 flex items-center justify-center gap-2 text-xs font-semibold text-slate-500 transition hover:text-[#0F172A]"
         to="/login"
       >
         <ArrowLeft size={14} /> Back to sign in
@@ -855,7 +942,7 @@ export function ResetPasswordPage() {
         </button>
       </form>
       <Link
-        className="mt-5 flex items-center justify-center gap-2 text-xs font-semibold text-slate-400 transition hover:text-white"
+        className="mt-5 flex items-center justify-center gap-2 text-xs font-semibold text-slate-500 transition hover:text-[#0F172A]"
         to="/login"
       >
         <ArrowLeft size={14} /> Back to sign in
